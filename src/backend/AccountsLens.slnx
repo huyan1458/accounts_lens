@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="AccountsLens.Application/AccountsLens.Application.csproj" />
+  <Project Path="AccountsLens.Contracts/AccountsLens.Contracts.csproj" />
+  <Project Path="AccountsLens.ContractGenerator/AccountsLens.ContractGenerator.csproj" />
+  <Project Path="AccountsLens.Application.Tests/AccountsLens.Application.Tests.csproj" />
+</Solution>

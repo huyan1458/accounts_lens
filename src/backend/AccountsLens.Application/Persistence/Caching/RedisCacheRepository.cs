@@ -1,0 +1,99 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AccountsLens.Application.Options;
+using Microsoft.Extensions.Options;
+using StackExchange.Redis;
+
+namespace AccountsLens.Application.Persistence.Caching;
+
+public sealed class RedisCacheRepository(IConnectionMultiplexer multiplexer, IOptions<RedisOptions> options)
+    : ICacheRepository
+{
+    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    /// <summary>
+    /// 仅当锁值与令牌一致时才删除，避免误删他人持有的锁。
+    /// </summary>
+    private const string ReleaseLockScript = """
+                                             if redis.call("get", KEYS[1]) == ARGV[1] then
+                                                 return redis.call("del", KEYS[1])
+                                             else
+                                                 return 0
+                                             end
+                                             """;
+
+    private readonly string _keyPrefix = options.Value.KeyPrefix;
+
+    private IDatabase Database => multiplexer.GetDatabase();
+
+    public async Task<T?> GetAsync<T>(string key)
+    {
+        var value = await Database.StringGetAsync(Prefix(key));
+        return value.HasValue ? JsonSerializer.Deserialize<T>(value.ToString(), SerializerOptions) : default;
+    }
+
+    public Task SetAsync<T>(string key, T value, TimeSpan? expiry = null)
+    {
+        var serialized = JsonSerializer.Serialize(value, SerializerOptions);
+        return Database.StringSetAsync(Prefix(key), serialized, ToExpiration(expiry));
+    }
+
+    public Task<bool> RemoveAsync(string key)
+    {
+        return Database.KeyDeleteAsync(Prefix(key));
+    }
+
+    public Task<bool> ExistsAsync(string key)
+    {
+        return Database.KeyExistsAsync(Prefix(key));
+    }
+
+    public async Task<T?> GetOrSetAsync<T>(string key, Func<Task<T?>> factory, TimeSpan? expiry = null)
+    {
+        var cached = await Database.StringGetAsync(Prefix(key));
+        if (cached.HasValue)
+        {
+            return JsonSerializer.Deserialize<T>(cached.ToString(), SerializerOptions);
+        }
+
+        var value = await factory();
+        if (value is not null)
+        {
+            await Database.StringSetAsync(Prefix(key), JsonSerializer.Serialize(value, SerializerOptions),
+                ToExpiration(expiry));
+        }
+
+        return value;
+    }
+
+    public async Task<string?> AcquireLockAsync(string key, TimeSpan expiry)
+    {
+        var token = Guid.NewGuid().ToString("N");
+        var acquired = await Database.StringSetAsync(Prefix(key), token, (Expiration)expiry, When.NotExists);
+        return acquired ? token : null;
+    }
+
+    public async Task<bool> ReleaseLockAsync(string key, string token)
+    {
+        var result = await Database.ScriptEvaluateAsync(ReleaseLockScript,
+            [Prefix(key)], [token]);
+        return (long)result == 1;
+    }
+
+    private string Prefix(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return _keyPrefix + key;
+    }
+
+    /// <summary>
+    /// SE.Redis 3.x 使用 <see cref="Expiration"/> 表达过期；null 映射为 Default（写入时不设置过期）。
+    /// </summary>
+    private static Expiration ToExpiration(TimeSpan? expiry)
+    {
+        return expiry.HasValue ? (Expiration)expiry.Value : Expiration.Default;
+    }
+}

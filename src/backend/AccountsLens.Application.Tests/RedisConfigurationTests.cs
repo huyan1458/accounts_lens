@@ -1,0 +1,73 @@
+using AccountsLens.Application.Options;
+using AccountsLens.Application.Tests.Support;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace AccountsLens.Application.Tests;
+
+public class RedisConfigurationTests
+{
+    [Fact]
+    public void MissingConnectionStringFailsFast()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var services = RedisTestServices.Create(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Redis"] = null
+            });
+        });
+    }
+
+    [Theory]
+    [InlineData("localhost:99999,password=secret-password")]
+    [InlineData("localhost:not-a-port,password=secret-password")]
+    public void InvalidConnectionStringsDoNotExposeTheirValues(string connectionString)
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var services = RedisTestServices.Create(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Redis"] = connectionString
+            });
+        });
+        Assert.DoesNotContain("secret-password", exception.ToString());
+        Assert.DoesNotContain(connectionString, exception.ToString());
+    }
+
+    [Theory]
+    [InlineData("ConnectTimeoutSeconds", "0")]
+    [InlineData("ConnectTimeoutSeconds", "61")]
+    [InlineData("SyncTimeoutSeconds", "0")]
+    [InlineData("KeyPrefix", "")]
+    public void InvalidRedisSettingsFailValidation(string setting, string value)
+    {
+        using var services = RedisTestServices.Create(new Dictionary<string, string?>
+        {
+            [$"Redis:{setting}"] = value
+        });
+        Assert.Throws<OptionsValidationException>(() =>
+            services.GetRequiredService<IOptions<RedisOptions>>().Value);
+    }
+
+    [Fact]
+    public void RedisSettingsBindWithDefaultsAndOverrides()
+    {
+        using var defaults = RedisTestServices.Create();
+        var defaultOptions = defaults.GetRequiredService<IOptions<RedisOptions>>().Value;
+        Assert.Equal("accounts-lens:", defaultOptions.KeyPrefix);
+        Assert.Equal(5, defaultOptions.ConnectTimeoutSeconds);
+        Assert.Equal(5, defaultOptions.SyncTimeoutSeconds);
+
+        using var overridden = RedisTestServices.Create(new Dictionary<string, string?>
+        {
+            ["Redis:KeyPrefix"] = "tests:",
+            ["Redis:ConnectTimeoutSeconds"] = "7",
+            ["Redis:SyncTimeoutSeconds"] = "11"
+        });
+        var options = overridden.GetRequiredService<IOptions<RedisOptions>>().Value;
+        Assert.Equal("tests:", options.KeyPrefix);
+        Assert.Equal(7, options.ConnectTimeoutSeconds);
+        Assert.Equal(11, options.SyncTimeoutSeconds);
+    }
+}

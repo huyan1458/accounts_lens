@@ -1,0 +1,44 @@
+namespace AccountsLens.Application.Persistence.Caching;
+
+/// <summary>
+/// 通用缓存仓储，封装 Redis 字符串 KV 与分布式锁。
+/// 所有键自动附加 <see cref="Options.RedisOptions.KeyPrefix"/> 前缀，调用方只传业务键。
+/// 值统一以 JSON 序列化（camelCase、忽略 null，与 API 契约一致）。
+/// StackExchange.Redis 的 IDatabase 不支持 CancellationToken，方法均不接收取消令牌。
+/// </summary>
+public interface ICacheRepository
+{
+    /// <summary>
+    /// 读取并反序列化缓存值；键不存在或已过期返回 default。
+    /// </summary>
+    Task<T?> GetAsync<T>(string key);
+
+    /// <summary>
+    /// 写入缓存值；expiry 为 null 时不过期。
+    /// </summary>
+    Task SetAsync<T>(string key, T value, TimeSpan? expiry = null);
+
+    /// <summary>
+    /// 删除键；返回是否实际删除了已存在的键。
+    /// </summary>
+    Task<bool> RemoveAsync(string key);
+
+    Task<bool> ExistsAsync(string key);
+
+    /// <summary>
+    /// 缓存回填：命中则返回缓存值，未命中调用 factory 写入后返回。
+    /// factory 结果为 null 时不写入缓存。
+    /// </summary>
+    Task<T?> GetOrSetAsync<T>(string key, Func<Task<T?>> factory, TimeSpan? expiry = null);
+
+    /// <summary>
+    /// 尝试获取分布式锁（SET NX + 唯一令牌）；成功返回令牌，已被占用返回 null。
+    /// 令牌用于 <see cref="ReleaseLockAsync"/> 校验持锁者，expiry 为锁的自动过期兜底。
+    /// </summary>
+    Task<string?> AcquireLockAsync(string key, TimeSpan expiry);
+
+    /// <summary>
+    /// 释放分布式锁；仅当令牌与持锁者一致时才删除，返回是否释放成功。
+    /// </summary>
+    Task<bool> ReleaseLockAsync(string key, string token);
+}

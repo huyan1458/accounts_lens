@@ -1,0 +1,99 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AccountsLens.Application.Persistence.Caching;
+
+namespace AccountsLens.Application.Tests.Support;
+
+/// <summary>
+/// ICacheRepository 的内存实现，语义与 RedisCacheRepository 对齐
+/// （过期惰性清除、锁令牌校验），供 TestServer 测试替代真实 Redis。
+/// </summary>
+public sealed class InMemoryCacheRepository : ICacheRepository
+{
+    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private readonly ConcurrentDictionary<string, Entry> _entries = new();
+
+    public Task<T?> GetAsync<T>(string key)
+    {
+        if (!TryGetLive(key, out var entry))
+        {
+            return Task.FromResult(default(T));
+        }
+
+        return Task.FromResult(JsonSerializer.Deserialize<T>(entry.Value, SerializerOptions));
+    }
+
+    public Task SetAsync<T>(string key, T value, TimeSpan? expiry = null)
+    {
+        _entries[key] = new Entry(JsonSerializer.Serialize(value, SerializerOptions), ExpireAt(expiry));
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> RemoveAsync(string key)
+    {
+        return Task.FromResult(_entries.TryRemove(key, out _));
+    }
+
+    public Task<bool> ExistsAsync(string key)
+    {
+        return Task.FromResult(TryGetLive(key, out _));
+    }
+
+    public async Task<T?> GetOrSetAsync<T>(string key, Func<Task<T?>> factory, TimeSpan? expiry = null)
+    {
+        if (TryGetLive(key, out var entry))
+        {
+            return JsonSerializer.Deserialize<T>(entry.Value, SerializerOptions);
+        }
+
+        var value = await factory();
+        if (value is not null)
+        {
+            await SetAsync(key, value, expiry);
+        }
+
+        return value;
+    }
+
+    public Task<string?> AcquireLockAsync(string key, TimeSpan expiry)
+    {
+        TryGetLive(key, out _);
+        var token = Guid.NewGuid().ToString("N");
+        var acquired = _entries.TryAdd(key, new Entry(token, ExpireAt(expiry)));
+        return Task.FromResult(acquired ? token : null);
+    }
+
+    public Task<bool> ReleaseLockAsync(string key, string token)
+    {
+        if (!TryGetLive(key, out var entry) || entry.Value != token)
+        {
+            return Task.FromResult(false);
+        }
+
+        return Task.FromResult(_entries.TryRemove(new KeyValuePair<string, Entry>(key, entry)));
+    }
+
+    private bool TryGetLive(string key, out Entry entry)
+    {
+        if (_entries.TryGetValue(key, out entry!) &&
+            (entry.ExpireAt is null || entry.ExpireAt > DateTimeOffset.UtcNow))
+        {
+            return true;
+        }
+
+        _entries.TryRemove(key, out _);
+        return false;
+    }
+
+    private static DateTimeOffset? ExpireAt(TimeSpan? expiry)
+    {
+        return expiry.HasValue ? DateTimeOffset.UtcNow.Add(expiry.Value) : null;
+    }
+
+    private sealed record Entry(string Value, DateTimeOffset? ExpireAt);
+}
