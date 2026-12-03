@@ -22,10 +22,23 @@ public static class RequestFingerprint
     public static async Task<string> ComputeAsync(HttpRequest request)
     {
         request.EnableBuffering();
-        var body = await ReadBodyAsync(request);
+        using var buffer = new MemoryStream();
+        try
+        {
+            await request.Body.CopyToAsync(buffer, request.HttpContext.RequestAborted);
+            request.Body.Position = 0;
+            return ComputeBuffered(request, buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
+                rejectAmbiguousProperties: false);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        }
+    }
 
-        var canonicalBody = TryCanonicalizeJson(request.ContentType, body) ?? body;
-
+    internal static string ComputeBuffered(HttpRequest request, ReadOnlyMemory<byte> body,
+        bool rejectAmbiguousProperties)
+    {
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hasher.AppendData(Encoding.UTF8.GetBytes(request.PathBase + request.Path));
         hasher.AppendData("\n"u8);
@@ -33,7 +46,7 @@ public static class RequestFingerprint
         hasher.AppendData("\n"u8);
         hasher.AppendData(Encoding.UTF8.GetBytes(request.ContentType ?? string.Empty));
         hasher.AppendData("\n"u8);
-        hasher.AppendData(canonicalBody);
+        AppendBody(hasher, request.ContentType, body, rejectAmbiguousProperties);
         return Base64Url.EncodeToString(hasher.GetHashAndReset());
     }
 
@@ -47,14 +60,6 @@ public static class RequestFingerprint
         return $"idem:{Base64Url.EncodeToString(bytes)}";
     }
 
-    private static async Task<byte[]> ReadBodyAsync(HttpRequest request)
-    {
-        using var buffer = new MemoryStream();
-        await request.Body.CopyToAsync(buffer);
-        request.Body.Position = 0;
-        return buffer.ToArray();
-    }
-
     /// <summary>
     /// 查询参数规范化：按键名再按值序号排序后拼接，使 ?a=1&b=2 与 ?b=2&a=1 等价。
     /// </summary>
@@ -64,44 +69,58 @@ public static class RequestFingerprint
             .SelectMany(q => q.Value.Select(value => (Key: q.Key, Value: value ?? string.Empty)))
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .ThenBy(pair => pair.Value, StringComparer.Ordinal);
-        return string.Join('&', pairs.Select(pair => $"{pair.Key}={pair.Value}"));
+        return string.Join('&', pairs.Select(pair =>
+            $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}"));
     }
 
-    private static byte[]? TryCanonicalizeJson(string? contentType, byte[] body)
+    private static void AppendBody(IncrementalHash hasher, string? contentType, ReadOnlyMemory<byte> body,
+        bool rejectAmbiguousProperties)
     {
-        if (body.Length == 0 || contentType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
+        if (body.IsEmpty || contentType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
         {
-            return null;
+            hasher.AppendData(body.Span);
+            return;
         }
 
+        var output = new ArrayBufferWriter<byte>();
         try
         {
             using var document = JsonDocument.Parse(body);
-            var output = new ArrayBufferWriter<byte>();
             using (var writer = new Utf8JsonWriter(output))
             {
-                WriteCanonical(document.RootElement, writer);
+                WriteCanonical(document.RootElement, writer, rejectAmbiguousProperties);
             }
 
-            return output.WrittenSpan.ToArray();
+            hasher.AppendData(output.WrittenSpan);
         }
         catch (JsonException)
         {
-            return null;
+            hasher.AppendData(body.Span);
+        }
+        finally
+        {
+            output.Clear();
         }
     }
 
-    private static void WriteCanonical(JsonElement element, Utf8JsonWriter writer)
+    private static void WriteCanonical(JsonElement element, Utf8JsonWriter writer, bool rejectAmbiguousProperties)
     {
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
                 writer.WriteStartObject();
+                // Binding is case-insensitive. Canonical ordering must not hide which value was supplied last.
+                var names = rejectAmbiguousProperties ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
                 foreach (var property in element.EnumerateObject()
                              .OrderBy(property => property.Name, StringComparer.Ordinal))
                 {
+                    if (names is not null && !names.Add(property.Name))
+                    {
+                        throw new BadHttpRequestException("Duplicate JSON property.");
+                    }
+
                     writer.WritePropertyName(property.Name);
-                    WriteCanonical(property.Value, writer);
+                    WriteCanonical(property.Value, writer, rejectAmbiguousProperties);
                 }
 
                 writer.WriteEndObject();
@@ -110,7 +129,7 @@ public static class RequestFingerprint
                 writer.WriteStartArray();
                 foreach (var item in element.EnumerateArray())
                 {
-                    WriteCanonical(item, writer);
+                    WriteCanonical(item, writer, rejectAmbiguousProperties);
                 }
 
                 writer.WriteEndArray();

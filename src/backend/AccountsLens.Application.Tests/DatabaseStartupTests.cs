@@ -16,7 +16,7 @@ public class DatabaseStartupTests
                 await app.WaitUntilListeningAsync();
                 Assert.Equal(true, await database.ScalarAsync(
                     "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '__EFMigrationsHistory')"));
-                Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM \"__EFMigrationsHistory\""));
+                Assert.Equal(2L, await database.ScalarAsync("SELECT COUNT(*) FROM \"__EFMigrationsHistory\""));
                 Assert.Equal(0L, await database.ScalarAsync("SELECT COUNT(*) FROM users"));
             }
         }

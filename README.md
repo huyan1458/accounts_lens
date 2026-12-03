@@ -1,6 +1,6 @@
 # Accounts Lens
 
-Accounts Lens 基于 [dotnet-react-template](https://github.com/iamlovedit/dotnet-react-template/tree/ab09d3bb20d03ee0e543ce06bf61959258471668) 初始化。后端采用 .NET 10 Minimal API、PostgreSQL 和 Redis，前端采用 React 19 和 TypeScript。项目提供 Cookie Session 认证、登录限流、[数据库事务封装](docs/transactions.md)、健康检查、结构化日志和幂等请求。业务功能可从 `Features` 目录开始扩展。
+Accounts Lens 基于 [dotnet-react-template](https://github.com/iamlovedit/dotnet-react-template/tree/ab09d3bb20d03ee0e543ce06bf61959258471668) 初始化。后端采用 .NET 10 Minimal API、PostgreSQL 和 Redis，前端采用 React 19 和 TypeScript。项目提供 Cookie Session 认证、登录限流、[数据库事务封装](docs/transactions.md)、健康检查、结构化日志和幂等请求。后端业务代码按职责组织在 `AccountsLens.Application` 的 `Endpoints/`、`Services/`、`Persistence/` 等目录中。
 
 ## 依赖
 
@@ -46,7 +46,7 @@ pnpm test
 pnpm build
 ```
 
-首次启动时，后端会对新的 `accounts-lens` 数据库执行初始迁移。
+启动时，后端会对配置的数据库执行待处理的迁移。账号凭据库 API 及验收条件见 [账号凭据库规格](specs/features/vault.md)。
 
 ## 目录
 
@@ -58,7 +58,7 @@ pnpm build
 - `src/frontend/src/generated`：从 C# 契约枚举生成的 TypeScript 类型
 - `specs`：行为规范和验收标准
 
-不要把真实密码写入跟踪文件、日志或 API 响应。部署环境通过环境变量或密钥管理系统提供完整连接字符串。
+不要把真实密码写入跟踪文件或日志。账号凭据明文由经二次验证的查看接口返回。部署环境通过环境变量或密钥管理系统提供完整连接字符串。
 
 登录接口默认按客户端 IP 每分钟限制 5 次请求；可通过 `RateLimit:LoginPermitLimit` 和 `RateLimit:LoginWindowSeconds` 调整。超过限制返回 429。部署在反向代理后时，需要让应用正确获得真实客户端 IP，否则代理后的所有客户端会共享同一限额。
 

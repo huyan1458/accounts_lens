@@ -32,20 +32,24 @@ try
     services.AddApplicationAuth(configuration);
     services.AddApplicationRateLimiting(configuration);
     services.AddApplicationIdempotency(configuration);
+    services.AddVault(configuration);
     await using var app = builder.Build();
     app.UseApplicationForwardedHeaders();
     app.UseSerilogRequestLogging();
     app.UseMiddleware<ApiExceptionMiddleware>();
-    app.UseMiddleware<OriginValidationMiddleware>();
     app.UseRouting();
+    app.UseVaultCachePolicy();
+    app.UseMiddleware<OriginValidationMiddleware>();
     app.UseRateLimiter();
     app.UseAuthentication();
     app.UseAuthorization();
+    app.UseMiddleware<VaultRequestMiddleware>();
     app.UseMiddleware<IdempotencyMiddleware>();
 
     var api = app.MapGroup("/api");
     var v1 = api.MapApiVersion(1);
     v1.MapAuthEndpoints();
+    v1.MapVaultEndpoints();
 
     app.MapApplicationHealthChecks();
     app.MapApplicationApiDocumentation();

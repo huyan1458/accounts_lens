@@ -22,6 +22,8 @@ namespace AccountsLens.Application.Idempotency;
 /// </summary>
 public sealed class IdempotencyMiddleware(RequestDelegate next)
 {
+    public sealed class Bypass;
+
     public const string HeaderName = "Idempotency-Key";
 
     public const string ReplayedHeaderName = "Idempotency-Replayed";
@@ -38,7 +40,8 @@ public sealed class IdempotencyMiddleware(RequestDelegate next)
         ILogger<IdempotencyMiddleware> logger)
     {
         var key = context.Request.Headers[HeaderName].ToString();
-        if (string.IsNullOrWhiteSpace(key) || !UnsafeMethods.Contains(context.Request.Method) ||
+        if (context.GetEndpoint()?.Metadata.GetMetadata<Bypass>() is not null ||
+            string.IsNullOrWhiteSpace(key) || !UnsafeMethods.Contains(context.Request.Method) ||
             !context.Request.Path.StartsWithSegments("/api"))
         {
             await next(context);

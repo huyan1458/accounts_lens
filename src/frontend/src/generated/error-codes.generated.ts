@@ -13,6 +13,12 @@ export const ErrorCode = {
   PermissionDenied: 'PERMISSION_DENIED',
   RateLimitExceeded: 'RATE_LIMIT_EXCEEDED',
   ReferenceConflict: 'REFERENCE_CONFLICT',
+  VaultAccountNotFound: 'VAULT_ACCOUNT_NOT_FOUND',
+  VaultCredentialInUse: 'VAULT_CREDENTIAL_IN_USE',
+  VaultCredentialNotFound: 'VAULT_CREDENTIAL_NOT_FOUND',
+  VaultLocked: 'VAULT_LOCKED',
+  VaultUnavailable: 'VAULT_UNAVAILABLE',
+  VaultUnlockFailed: 'VAULT_UNLOCK_FAILED',
 } as const
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode]

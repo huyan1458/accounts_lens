@@ -44,5 +44,12 @@ public enum ErrorCode
     IdempotencyKeyInProgress,
 
     /// <summary>未处理的服务器异常（500）。</summary>
-    InternalError
+    InternalError,
+
+    VaultUnavailable,
+    VaultLocked,
+    VaultUnlockFailed,
+    VaultAccountNotFound,
+    VaultCredentialNotFound,
+    VaultCredentialInUse
 }

@@ -17,12 +17,10 @@ public interface ISessionStore
     /// </summary>
     Task<string> CreateAsync(AuthSession session, TimeSpan ttl);
 
-    Task<AuthSession?> GetAsync(string sessionId);
-
     /// <summary>
-    /// 滑动续期：以新 TTL 重写会话内容。
+    /// 原子读取会话并续期。会话已过期或已删除时返回 null。
     /// </summary>
-    Task RefreshAsync(string sessionId, AuthSession session, TimeSpan ttl);
+    Task<AuthSession?> GetAndRefreshAsync(string sessionId, TimeSpan ttl);
 
     Task<bool> RemoveAsync(string sessionId);
 }

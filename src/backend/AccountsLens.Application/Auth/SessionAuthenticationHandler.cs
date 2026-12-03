@@ -33,14 +33,12 @@ public sealed class SessionAuthenticationHandler(
             return AuthenticateResult.NoResult();
         }
 
-        var session = await sessions.GetAsync(sessionId);
+        var session = await sessions.GetAndRefreshAsync(sessionId,
+            TimeSpan.FromHours(AuthOptions.SessionIdleTimeoutHours));
         if (session is null)
         {
             return AuthenticateResult.NoResult();
         }
-
-        await sessions.RefreshAsync(sessionId, session,
-            TimeSpan.FromHours(AuthOptions.SessionIdleTimeoutHours));
 
         var identity = new ClaimsIdentity(
             [

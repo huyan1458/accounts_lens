@@ -1,0 +1,126 @@
+using System.Buffers.Binary;
+using System.Linq.Expressions;
+using System.Security.Cryptography;
+using System.Text;
+using AccountsLens.Application.Persistence.Models;
+using AccountsLens.Contracts.Vault;
+using Microsoft.EntityFrameworkCore;
+
+namespace AccountsLens.Application.Persistence.Repositories;
+
+internal sealed class VaultRepository(AccountsLensDbContext database)
+{
+    private static readonly Expression<Func<VaultAccount, VaultAccountSummary>> Summary = account =>
+        new VaultAccountSummary(account.Id, account.Provider, account.DisplayName, account.MaskedLoginName,
+            account.HasPassword, account.HasTotp, account.Revision, account.CreatedAt, account.UpdatedAt);
+
+    private DbSet<VaultAccount> Accounts => database.Set<VaultAccount>();
+    private DbSet<VaultCredentialVersion> Versions => database.Set<VaultCredentialVersion>();
+    private DbSet<VaultWriteReceipt> Receipts => database.Set<VaultWriteReceipt>();
+
+    public async Task<PagedResult<VaultAccountSummary>> ListAsync(Guid ownerId, int page, int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var accounts = Accounts.AsNoTracking().Where(account => account.OwnerId == ownerId);
+        var total = await accounts.CountAsync(cancellationToken);
+        var summaries = await accounts.OrderByDescending(account => account.UpdatedAt)
+            .ThenByDescending(account => account.Id).Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(Summary).ToListAsync(cancellationToken);
+        return new PagedResult<VaultAccountSummary>(summaries, page, pageSize, total);
+    }
+
+    public Task<VaultAccountSummary?> FindSummaryAsync(Guid ownerId, Guid accountId,
+        CancellationToken cancellationToken) =>
+        OwnedAccount(ownerId, accountId).AsNoTracking().Select(Summary).SingleOrDefaultAsync(cancellationToken);
+
+    public Task<VaultAccount?> FindTrackedAccountAsync(Guid ownerId, Guid accountId,
+        CancellationToken cancellationToken) =>
+        OwnedAccount(ownerId, accountId).SingleOrDefaultAsync(cancellationToken);
+
+    public Task<bool> AccountExistsAsync(Guid ownerId, Guid accountId, CancellationToken cancellationToken) =>
+        OwnedAccount(ownerId, accountId).AnyAsync(cancellationToken);
+
+    public async Task<PagedResult<VaultHistoryEntry>?> FindHistoryAsync(Guid ownerId, Guid accountId, int page,
+        int pageSize, CancellationToken cancellationToken)
+    {
+        var total = await OwnedAccount(ownerId, accountId)
+            .Select(account => (int?)Versions.Count(version => version.AccountId == account.Id))
+            .SingleOrDefaultAsync(cancellationToken);
+        if (total is null)
+        {
+            return null;
+        }
+
+        var history = Versions.AsNoTracking().Where(version => version.AccountId == accountId);
+        var entries = await history.OrderByDescending(version => version.Revision).ThenByDescending(version => version.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(version => new VaultHistoryEntry(version.Id, version.Kind, version.Change, version.Revision,
+                version.ChangedAt, version.ChangedByUserId)).ToListAsync(cancellationToken);
+        return new PagedResult<VaultHistoryEntry>(entries, page, pageSize, total.Value);
+    }
+
+    public Task<CredentialLookup?> FindVersionAsync(Guid ownerId, Guid accountId, Guid versionId,
+        CancellationToken cancellationToken) =>
+        FindCredentialAsync(ownerId, accountId, Versions.Where(item => item.Id == versionId), cancellationToken);
+
+    public Task<CredentialLookup?> FindLatestTotpAsync(Guid ownerId, Guid accountId,
+        CancellationToken cancellationToken)
+    {
+        var latest = Versions.Where(item => item.Kind == CredentialKind.Totp)
+            .OrderByDescending(item => item.Revision);
+        return FindCredentialAsync(ownerId, accountId, latest, cancellationToken);
+    }
+
+    public Task<PurgeTarget?> FindPurgeTargetAsync(Guid ownerId, Guid accountId, Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        var query = from account in OwnedAccount(ownerId, accountId)
+                    from version in Versions.Where(item => item.AccountId == account.Id && item.Id == versionId)
+                        .DefaultIfEmpty()
+                    select new PurgeTarget(account.Revision, (Guid?)version.Id,
+                        Versions.Any(item => item.AccountId == account.Id
+                            && item.Kind == version.Kind && item.Revision > version.Revision));
+        return query.SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<int> DeleteVersionAsync(Guid accountId, Guid versionId, CancellationToken cancellationToken) =>
+        Versions.Where(item => item.Id == versionId && item.AccountId == accountId)
+            .ExecuteDeleteAsync(cancellationToken);
+
+    public Task<string?> FindPasswordHashAsync(Guid userId, CancellationToken cancellationToken) =>
+        database.Set<UserEntity>().Where(user => user.Id == userId)
+            .Select(user => user.PasswordHash).SingleOrDefaultAsync(cancellationToken);
+
+    public async Task<VaultWriteReceipt?> LockAndFindReceiptAsync(string scope, CancellationToken cancellationToken)
+    {
+        // The transaction lock also serializes the case where the receipt does not yet exist.
+        var lockId = BinaryPrimitives.ReadInt64BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes(scope)));
+        await database.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock({lockId})", cancellationToken);
+        return await Receipts.FindAsync([scope], cancellationToken);
+    }
+
+    public void Add(VaultAccount account) => Accounts.Add(account);
+
+    public void Add(VaultCredentialVersion version) => Versions.Add(version);
+
+    public void Add(VaultWriteReceipt receipt) => Receipts.Add(receipt);
+
+    private IQueryable<VaultAccount> OwnedAccount(Guid ownerId, Guid accountId) =>
+        Accounts.Where(account => account.OwnerId == ownerId && account.Id == accountId);
+
+    private Task<CredentialLookup?> FindCredentialAsync(Guid ownerId, Guid accountId,
+        IQueryable<VaultCredentialVersion> candidates, CancellationToken cancellationToken)
+    {
+        var matching = candidates.Where(item => item.AccountId == accountId).Take(1);
+        var query = from account in OwnedAccount(ownerId, accountId)
+                    join version in matching on account.Id equals version.AccountId into matches
+                    from version in matches.DefaultIfEmpty()
+                    select new CredentialLookup(version);
+        return query.AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public sealed record CredentialLookup(VaultCredentialVersion? Version);
+
+    public sealed record PurgeTarget(long Revision, Guid? VersionId, bool HasNewer);
+}

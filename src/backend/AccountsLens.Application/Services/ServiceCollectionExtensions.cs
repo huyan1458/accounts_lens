@@ -1,3 +1,8 @@
+using AccountsLens.Application.Options;
+using AccountsLens.Application.Persistence;
+using AccountsLens.Application.Persistence.Repositories;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace AccountsLens.Application.Services;
 
 public static class ServiceCollectionExtensions
@@ -11,6 +16,19 @@ public static class ServiceCollectionExtensions
         services.AddScoped(typeof(IServiceBase<,>), typeof(ServiceBase<,>));
         services.AddScoped<IEventService, EventService>();
         services.AddScoped<IAuthService, AuthService>();
+        return services;
+    }
+
+    internal static IServiceCollection AddVault(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<VaultOptions>().Bind(configuration.GetSection(VaultOptions.SectionName))
+            .Validate(options => options.HasValidKeys(), "Configure a valid active vault key and 32-byte Base64 keys.")
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<VaultCryptography>();
+        services.AddScoped<VaultRepository>();
+        services.AddScoped<VaultService>();
+        services.AddScoped<VaultUnlockService>();
         return services;
     }
 }

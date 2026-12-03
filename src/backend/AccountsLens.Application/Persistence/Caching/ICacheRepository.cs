@@ -25,6 +25,12 @@ public interface ICacheRepository
 
     Task<bool> ExistsAsync(string key);
 
+    /// <summary>原子读取并更新已有键的 TTL，键不存在或已过期时返回 default。</summary>
+    Task<T?> GetAndExtendExpiryAsync<T>(string key, TimeSpan expiry);
+
+    /// <summary>原子递增，首次递增设置过期时间，后续递增沿用原窗口。</summary>
+    Task<long> IncrementAsync(string key, TimeSpan expiry);
+
     /// <summary>
     /// 缓存回填：命中则返回缓存值，未命中调用 factory 写入后返回。
     /// factory 结果为 null 时不写入缓存。

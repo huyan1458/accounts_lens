@@ -104,7 +104,7 @@
 
 ## 七、认证与会话
 
-浏览器端仅使用 Cookie Session。登录成功后由后端创建服务端会话（存储于 Redis）并下发 HttpOnly、Secure、SameSite Cookie；登出使会话失效。所有状态变更请求必须校验可信 Origin（或等效 CSRF 防护）。会话标识不得出现在响应体、URL 或日志中。
+浏览器端仅使用 Cookie Session。登录成功后由后端创建服务端会话（存储于 Redis）并下发 HttpOnly、Secure、SameSite Cookie；登出使会话失效。所有状态变更请求必须校验可信 Origin（或等效 CSRF 防护）。会话标识不得出现在响应体、URL 或日志中。会话读取和滑动续期作为单次 Redis 原子操作执行，仅延长仍存在的会话。携带已过期或已登出的会话访问受保护接口返回 401。
 
 登录端点 `/api/v1/auth/login` 使用基于客户端 IP 的固定窗口限流，默认每分钟允许 5 次请求，队列长度为 0。超过阈值返回 HTTP 429、`RATE_LIMIT_EXCEEDED` 错误码和 `Retry-After` 响应头；限流拒绝仍使用统一错误 envelope。限流只应用于登录端点，不影响 `/auth/me`、登出或其他业务端点。部署在可信反向代理后时，通过 `infrastructure.md`「可信反向代理」配置地址转发；转发头必须在 Origin 校验、认证与限流前处理，否则所有请求会按代理地址共享限额。
 

@@ -1,0 +1,61 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using AccountsLens.Application.Api;
+using AccountsLens.Application.Auth;
+using AccountsLens.Application.Events;
+using AccountsLens.Application.Persistence;
+using AccountsLens.Application.Persistence.Caching;
+using AccountsLens.Application.Persistence.Repositories;
+using AccountsLens.Contracts;
+using AccountsLens.Contracts.Vault;
+
+namespace AccountsLens.Application.Services;
+
+internal sealed class VaultUnlockService(ICacheRepository cache, ICurrentUser currentUser,
+    VaultRepository repository, AccountsLensDbContext database, IEventService events, TimeProvider timeProvider)
+{
+    public const int AttemptWindowSeconds = 60;
+    private static readonly TimeSpan UnlockLifetime = TimeSpan.FromMinutes(5);
+
+    public async Task<VaultUnlockResult> UnlockAsync(UnlockVault request, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.UserId!.Value;
+        var count = await cache.IncrementAsync($"vault-unlock-attempts:{userId:N}",
+            TimeSpan.FromSeconds(AttemptWindowSeconds));
+        if (count > 5)
+        {
+            throw new ApiException(HttpStatusCode.TooManyRequests, ErrorCode.RateLimitExceeded,
+                "验证请求过于频繁，请稍后再试");
+        }
+
+        var hash = await repository.FindPasswordHashAsync(userId, cancellationToken);
+        var valid = PasswordHasher.Verify(request.Password, hash ?? PasswordHasher.DummyHash) && hash is not null;
+        await events.SecurityAsync(valid ? SecurityEventType.VaultUnlockSucceeded : SecurityEventType.VaultUnlockFailed,
+            valid ? EventResult.Success : EventResult.Denied, cancellationToken: cancellationToken);
+        await database.SaveChangesAsync(cancellationToken);
+
+        if (!valid)
+        {
+            throw new ApiException(HttpStatusCode.Forbidden, ErrorCode.VaultUnlockFailed, "本站登录密码错误");
+        }
+
+        var expiresAt = timeProvider.GetUtcNow().Add(UnlockLifetime);
+        await cache.SetAsync(GrantKey(), expiresAt, UnlockLifetime);
+        return new VaultUnlockResult(expiresAt);
+    }
+
+    public async Task<bool> IsUnlockedAsync()
+    {
+        var expiresAt = await cache.GetAsync<DateTimeOffset>(GrantKey());
+        return expiresAt > timeProvider.GetUtcNow();
+    }
+
+    private string GrantKey()
+    {
+        var sessionId = currentUser.SessionId ?? throw new ApiException(HttpStatusCode.Unauthorized,
+            ErrorCode.AuthenticationRequired, "未登录或会话已过期");
+        var sessionHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sessionId)));
+        return $"vault-unlock:{currentUser.UserId:N}:{sessionHash}";
+    }
+}

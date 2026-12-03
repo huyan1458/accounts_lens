@@ -44,6 +44,39 @@ public sealed class InMemoryCacheRepository : ICacheRepository
         return Task.FromResult(TryGetLive(key, out _));
     }
 
+    public Task<T?> GetAndExtendExpiryAsync<T>(string key, TimeSpan expiry)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(expiry, TimeSpan.FromMilliseconds(1));
+        while (TryGetLive(key, out var entry))
+        {
+            if (_entries.TryUpdate(key, entry with { ExpireAt = ExpireAt(expiry) }, entry))
+            {
+                return Task.FromResult(JsonSerializer.Deserialize<T>(entry.Value, SerializerOptions));
+            }
+        }
+
+        return Task.FromResult(default(T));
+    }
+
+    public Task<long> IncrementAsync(string key, TimeSpan expiry)
+    {
+        while (true)
+        {
+            if (TryGetLive(key, out var entry))
+            {
+                var value = JsonSerializer.Deserialize<long>(entry.Value) + 1;
+                if (_entries.TryUpdate(key, entry with { Value = JsonSerializer.Serialize(value) }, entry))
+                {
+                    return Task.FromResult(value);
+                }
+            }
+            else if (_entries.TryAdd(key, new Entry("1", ExpireAt(expiry))))
+            {
+                return Task.FromResult(1L);
+            }
+        }
+    }
+
     public async Task<T?> GetOrSetAsync<T>(string key, Func<Task<T?>> factory, TimeSpan? expiry = null)
     {
         if (TryGetLive(key, out var entry))
@@ -80,13 +113,18 @@ public sealed class InMemoryCacheRepository : ICacheRepository
 
     private bool TryGetLive(string key, out Entry entry)
     {
-        if (_entries.TryGetValue(key, out entry!) &&
-            (entry.ExpireAt is null || entry.ExpireAt > DateTimeOffset.UtcNow))
+        while (_entries.TryGetValue(key, out entry!))
         {
-            return true;
-        }
+            if (entry.ExpireAt is null || entry.ExpireAt > DateTimeOffset.UtcNow)
+            {
+                return true;
+            }
 
-        _entries.TryRemove(key, out _);
+            if (_entries.TryRemove(new KeyValuePair<string, Entry>(key, entry)))
+            {
+                break;
+            }
+        }
         return false;
     }
 

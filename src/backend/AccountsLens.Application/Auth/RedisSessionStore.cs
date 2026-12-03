@@ -16,14 +16,9 @@ public sealed class RedisSessionStore(ICacheRepository cache) : ISessionStore
         return sessionId;
     }
 
-    public Task<AuthSession?> GetAsync(string sessionId)
+    public Task<AuthSession?> GetAndRefreshAsync(string sessionId, TimeSpan ttl)
     {
-        return cache.GetAsync<AuthSession>(Key(sessionId));
-    }
-
-    public Task RefreshAsync(string sessionId, AuthSession session, TimeSpan ttl)
-    {
-        return cache.SetAsync(Key(sessionId), session, ttl);
+        return cache.GetAndExtendExpiryAsync<AuthSession>(Key(sessionId), ttl);
     }
 
     public Task<bool> RemoveAsync(string sessionId)

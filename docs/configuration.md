@@ -32,13 +32,26 @@ when using it as a User Secrets reference; that file is not loaded automatically
 
 Provide complete connection strings through `ConnectionStrings__Postgres` and
 `ConnectionStrings__Redis` in the deployment secret store. Do not put passwords in
-tracked JSON files, `.env.example`, logs, API responses, or application diagnostics.
+tracked JSON files, `.env.example`, logs, or application diagnostics.
 The process applies pending EF Core migrations before it begins serving HTTP.
 
 The login endpoint is limited to five requests per client IP per minute by default.
 Override `RateLimit__LoginPermitLimit` and `RateLimit__LoginWindowSeconds` when a
 deployment needs different values. An unconfigured proxy causes all clients to
 share the proxy's address.
+
+### Account vault
+
+Set `Vault:ActiveKeyId` and `Vault:Keys:<key-id>` in User Secrets for local development.
+Use a random 32-byte Base64 key generated privately. In deployment, provide
+`Vault__ActiveKeyId` and `Vault__Keys__<key-id>` through the secret store. Keep key
+backups separate from PostgreSQL. Without vault keys, authenticated vault requests
+return 503.
+
+For rotation, install the new key alongside the existing keys, then switch
+`ActiveKeyId` to the new ID. Keep every key still referenced by credential history,
+write receipts or backups you intend to restore. Use TLS at the serving ingress.
+The vault API and its behavior are specified in [specs/features/vault.md](../specs/features/vault.md).
 
 ### Trusted reverse proxies
 

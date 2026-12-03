@@ -17,6 +17,11 @@ public static class ApiResults
         return new EnvelopeResult<T>(HttpStatusCode.OK, data);
     }
 
+    public static IResult Created<T>(T data)
+    {
+        return new EnvelopeResult<T>(HttpStatusCode.Created, data);
+    }
+
     /// <summary>
     /// 直接向响应写入错误 envelope，供中间件与认证处理器在管线早期使用。
     /// </summary>

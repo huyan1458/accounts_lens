@@ -25,6 +25,22 @@ public sealed class RedisCacheRepository(IConnectionMultiplexer multiplexer, IOp
                                              end
                                              """;
 
+    private const string GetAndExtendExpiryScript = """
+        local value = redis.call("get", KEYS[1])
+        if value and redis.call("pexpire", KEYS[1], ARGV[1]) == 1 then
+            return value
+        end
+        return nil
+        """;
+
+    private const string IncrementScript = """
+                                           local count = redis.call("incr", KEYS[1])
+                                           if count == 1 then
+                                               redis.call("pexpire", KEYS[1], ARGV[1])
+                                           end
+                                           return count
+                                           """;
+
     private readonly string _keyPrefix = options.Value.KeyPrefix;
 
     private IDatabase Database => multiplexer.GetDatabase();
@@ -49,6 +65,22 @@ public sealed class RedisCacheRepository(IConnectionMultiplexer multiplexer, IOp
     public Task<bool> ExistsAsync(string key)
     {
         return Database.KeyExistsAsync(Prefix(key));
+    }
+
+    public async Task<T?> GetAndExtendExpiryAsync<T>(string key, TimeSpan expiry)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(expiry, TimeSpan.FromMilliseconds(1));
+        var result = await Database.ScriptEvaluateAsync(GetAndExtendExpiryScript,
+            [Prefix(key)], [expiry.Ticks / TimeSpan.TicksPerMillisecond]);
+        var value = (string?)result;
+        return value is null ? default : JsonSerializer.Deserialize<T>(value, SerializerOptions);
+    }
+
+    public async Task<long> IncrementAsync(string key, TimeSpan expiry)
+    {
+        var result = await Database.ScriptEvaluateAsync(IncrementScript,
+            [Prefix(key)], [checked((long)expiry.TotalMilliseconds)]);
+        return (long)result;
     }
 
     public async Task<T?> GetOrSetAsync<T>(string key, Func<Task<T?>> factory, TimeSpan? expiry = null)

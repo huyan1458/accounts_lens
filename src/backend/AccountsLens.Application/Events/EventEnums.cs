@@ -5,7 +5,12 @@ namespace AccountsLens.Application.Events;
 /// </summary>
 public enum AuditAction
 {
-    UserCreated
+    UserCreated,
+    VaultAccountCreated,
+    VaultAccountUpdated,
+    VaultCredentialRevealed,
+    VaultTotpGenerated,
+    VaultHistoryPurged
 }
 
 /// <summary>
@@ -15,7 +20,9 @@ public enum SecurityEventType
 {
     LoginSucceeded,
     LoginFailed,
-    Logout
+    Logout,
+    VaultUnlockSucceeded,
+    VaultUnlockFailed
 }
 
 /// <summary>
@@ -23,7 +30,9 @@ public enum SecurityEventType
 /// </summary>
 public enum AuditResourceType
 {
-    User
+    User,
+    VaultAccount,
+    VaultCredentialVersion
 }
 
 /// <summary>

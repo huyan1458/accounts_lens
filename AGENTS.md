@@ -17,7 +17,7 @@ This file is the operating manual for working in this repo: structure, commands,
 
 ## Project Structure & Module Organization
 
-- `src/backend/AccountsLens.slnx` — .NET 10 ASP.NET Core solution (SLNX format, not .sln). `AccountsLens.Application/Program.cs` is the startup entry; `Persistence/AccountsLensDbContext.cs` is the EF Core context (PostgreSQL via Npgsql); `Options/` holds bound configuration classes and `Features/` is the business extension boundary.
+- `src/backend/AccountsLens.slnx` — .NET 10 ASP.NET Core solution (SLNX format, not .sln). In `AccountsLens.Application/`, `Program.cs` is the startup entry, `Persistence/AccountsLensDbContext.cs` is the EF Core context (PostgreSQL via Npgsql), and `Options/` holds bound configuration classes. See [backend architecture](specs/backend/architecture.md#三架构分层) for layer responsibilities.
 - `src/frontend/` — React 19 + TypeScript + Vite 8 app (pnpm). Source and styles in `src/`, generated contracts in `src/generated/`, static files in `public/`.
 - `specs/` — single source of truth for behavior and acceptance criteria.
 
