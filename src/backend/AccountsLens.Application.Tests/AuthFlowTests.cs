@@ -3,7 +3,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AccountsLens.Application.Persistence.Models;
 using AccountsLens.Application.Persistence.Repositories;
+using AccountsLens.Application.Services;
 using AccountsLens.Application.Tests.Support;
+using AccountsLens.Contracts.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,9 +63,29 @@ public class AuthFlowTests
     }
 
     [Fact]
-    public async Task LoginWithWrongPasswordReturns401AndWritesSecurityEvent()
+    public async Task LoginServiceReturnsNoIdentityAfterPersistingCredentialFailure()
     {
-        await using var app = await CreateApplicationAsync(seedUser: true);
+        await using var app = await CreateApplicationAsync();
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<IAuthService>();
+            var result = await service.LoginAsync(new LoginRequest(Email, "wrong-password"));
+            Assert.Null(result);
+        }
+
+        await using var verification = app.Services.CreateAsyncScope();
+        var events = verification.ServiceProvider.GetRequiredService<IRepository<SecurityEventEntity, Guid>>();
+        var entry = Assert.Single(await events.ListAsync());
+        Assert.Equal("LOGIN_FAILED", entry.EventType);
+        Assert.Equal("DENIED", entry.Result);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvalidCredentialsReturnSame401AndWriteSecurityEvent(bool seedUser)
+    {
+        await using var app = await CreateApplicationAsync(seedUser: seedUser);
         using var client = app.GetTestClient();
 
         using var response = await LoginAsync(client, password: "wrong-password");
@@ -73,6 +95,7 @@ public class AuthFlowTests
         using var envelope = await ReadEnvelopeAsync(response);
         Assert.False(envelope.RootElement.GetProperty("succeed").GetBoolean());
         Assert.Equal("INVALID_CREDENTIALS", envelope.RootElement.GetProperty("code").GetString());
+        Assert.Equal("邮箱或密码错误", envelope.RootElement.GetProperty("message").GetString());
         Assert.False(string.IsNullOrWhiteSpace(envelope.RootElement.GetProperty("traceId").GetString()));
 
         await using var scope = app.Services.CreateAsyncScope();
@@ -219,6 +242,7 @@ public class AuthFlowTests
         using var logoutResponse = await client.SendAsync(logoutRequest);
 
         Assert.Equal(HttpStatusCode.OK, logoutResponse.StatusCode);
+        Assert.Equal("no-store", logoutResponse.Headers.CacheControl?.ToString());
         var cleared = ExtractSessionSetCookie(logoutResponse);
         Assert.Contains("expires=", cleared, StringComparison.OrdinalIgnoreCase);
 

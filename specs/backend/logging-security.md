@@ -1,51 +1,24 @@
 # 日志与敏感数据
 
-## 一、审计与安全事件受控值
+## 审计与安全事件受控值
 
-**业务规则**：
+- 生产代码通过 `IEventService.AuditAsync`、`SecurityAsync` 写入事件。禁止绕过该服务创建或写入 `AuditLogEntity`、`SecurityEventEntity`，调用方不得硬编码受控值。
+- `EventService` 仅登记变更，由外层用例统一保存和提交。验收时验证事务回滚后事件也不落库，登录凭据错误等需要留痕的用例在返回前保存失败事件。
+- 写入时将 `AuditAction`、`SecurityEventType`、`EventResult` 转为 SCREAMING_SNAKE_CASE，保留缩写（如 `OAuthAuthorized` → `OAUTH_AUTHORIZED`）。`AuditResourceType` 使用 PascalCase。
+- 角色保留字符串（含 `Unknown`），`details` 保留自由格式。验收时检查持久化值及对外输出仍为兼容字符串，例如登录失败的类型为 `LOGIN_FAILED`、结果为 `DENIED`。仅调整内部枚举无需迁移，改变存储或公开值须单独更新契约和迁移方案。
 
-- 审计动作、安全事件类型、审计资源类型和事件结果必须分别使用 `AuditAction`、`SecurityEventType`、`AuditResourceType` 和 `EventResult` C# 枚举；生产调用点不得硬编码对应字符串。
-- `EventService.Audit` 和 `EventService.Security` 是审计日志与安全事件的统一写入边界。除 `EventService` 外，生产代码不得直接创建或写入 `AuditLogEntity`、`SecurityEventEntity`。
-- `AuditAction`、`SecurityEventType` 和 `EventResult` 在写入边界统一转换为 `SCREAMING_SNAKE_CASE`；`AuditResourceType` 统一转换为 PascalCase。
-- 转换必须正确保留连续大写缩写，例如 `OAuthAuthorized` 转换为 `OAUTH_AUTHORIZED`、`ApiKeyCreated` 转换为 `API_KEY_CREATED`，不得产生 `O_AUTH_*` 等不兼容值。
-- 数据库实体和管理端 `AuditLogSummary`、`SecurityEventSummary` 契约继续使用字符串，已有事件名称、历史记录和客户端响应格式不得因枚举化而改变。
-- 新增或调整事件枚举属于内部类型安全变更，不要求数据库 migration；如确需改变持久化字符串或 API 输出，必须作为独立契约变更更新对应 spec 和迁移方案。
-- `role` 当前可能来自 `PlatformAdmin`、`SystemMaintenance` 或 `Unknown`，本期保持字符串；自由格式 `details` 同样不纳入事件枚举。
+## 日志内容与敏感数据
 
-**验收标准**：
+存在对应上下文时必须记录 TraceId、用户等业务 ID、操作、资源类型与 ID、去除敏感参数的异常堆栈。以下限制同样适用于异常和结构化属性。
 
-- 生产代码中不存在 `events.Audit("...")`、`events.Security("...")` 或其他绕过 `EventService` 的事件实体写入。
-- 事件类型持久化为 SCREAMING_SNAKE_CASE（如 `ApiKeyCreated` → `API_KEY_CREATED`），资源类型保持 PascalCase，事件结果持久化为 `SUCCESS`、`DENIED` 等大写形式。
-- 管理端审计日志和安全事件 API 继续返回现有字符串格式，不直接暴露枚举数值或 PascalCase 事件名。
+| 数据 | 允许记录 |
+| --- | --- |
+| 会话标识、Token、密码、密钥、API 或 Webhook Secret | 禁止记录，包括前缀和其他原值片段 |
+| 环境变量 | 仅名称 |
+| 数据库连接 | 仅 Host 和 Database |
+| 个人信息 | 禁止记录原文，邮箱和手机号须脱敏，如 `u***@example.com`、`138****5678` |
 
-## 二、日志内容与敏感数据
-
-**敏感数据禁止记录**：
-
-- 会话标识（Session ID）及各类 Token
-- 密码、密钥、API Secret
-- 环境变量值（变量名可记录）
-- 数据库连接字符串（可记录主机和数据库名）
-- Webhook Secret
-- 用户个人信息（邮箱、手机号需脱敏）
-
-**必须记录**：
-
-- TraceId（请求全链路追踪）
-- 用户 ID 等业务上下文 ID
-- 操作类型、资源类型、资源 ID
-- 异常堆栈（不含敏感参数）
-
-**脱敏规则**：
-
-- 邮箱：`u***@example.com`
-- 手机号：`138****5678`
-- 会话标识/Token：只显示前 3 字符（如 `abc***`）
-- 连接字符串：只保留 Host 和 Database，移除密码
-
-## 三、运行日志输出
-
-**业务规则**：
+## 运行日志输出
 
 - 使用 Serilog 统一接收应用和 ASP.NET Core 的 `ILogger` 日志。日志级别、输出目标、格式和文件滚动策略统一配置在 `appsettings.json` 的 `Serilog` 节点，环境文件可覆盖对应配置。
 - 控制台输出可读文本，包含时间、级别、日志来源、请求 TraceId 和消息；异常堆栈允许多行显示。
@@ -53,11 +26,11 @@
 - 文件输出采用 UTF-8 JSONL，每行一个完整 JSON 事件，异常中的换行需转义。默认路径为进程工作目录下的 `logs/accounts-lens-.jsonl`，按本机时间每小时滚动，文件名为 `accounts-lens-yyyyMMddHH.jsonl`；默认保留最近 168 个文件，不设置单文件大小上限。
 - 使用 Compact JSON 格式保留结构化属性；请求日志的 TraceId、SpanId 分别保存为 `@tr`、`@sp`，请求以外的日志无活动追踪时可省略这两个字段。
 - HTTP 请求完成日志记录方法、路径、状态码和耗时，不额外采集查询参数、正文、Cookie 或认证头。日志调用仍须遵循「日志内容与敏感数据」一节的约束。
-- 请求校验失败、已分类的数据冲突不记录包含输入值的异常对象。客户端取消不记录为未处理的服务器异常；尚未开始的响应以 499 留在请求完成日志中。API 错误响应不回显 SQL、约束名或异常文本。
-- Development 启用常规 EF SQL 命令日志，其他环境仅保留警告和失败诊断；所有环境继续禁止参数值日志。
+- 请求校验失败、已分类的数据冲突不记录包含输入值的异常对象。客户端取消不记录为未处理的服务器异常；尚未开始的响应以 499 留在请求完成日志中。响应规则见[统一响应](api-design.md#统一响应)。
+- Development 启用常规 EF SQL 命令日志，其他环境仅保留警告和失败诊断；所有环境禁止 EF/Npgsql 参数值日志。
 - Serilog 初始化完成后，应用启动或运行失败时记录 Fatal 日志并以非零状态退出；正常退出和异常退出都刷新并关闭日志输出。
 
-**验收标准**：
+### 验收
 
 - 控制台消息为文本，文件每一行均能独立解析为 JSON，文件名包含十位日期小时后缀。
 - 请求完成日志含状态码和耗时，并能通过 TraceId 关联请求内的其他日志。

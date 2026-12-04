@@ -5,7 +5,7 @@ namespace AccountsLens.Application.Extensions;
 public static class IdempotencyServiceCollectionExtensions
 {
     /// <summary>
-    /// 注册 Idempotency-Key 幂等边界配置（specs/backend/architecture.md「HTTP 幂等请求边界」）。
+    /// 注册 Idempotency-Key 幂等边界配置（specs/backend/api-design.md「HTTP 幂等请求边界」）。
     /// 存储复用 ICacheRepository（Redis），中间件在认证授权之后注册。
     /// </summary>
     public static IServiceCollection AddApplicationIdempotency(this IServiceCollection services,

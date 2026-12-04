@@ -1,7 +1,7 @@
 namespace AccountsLens.Application.Persistence.Models;
 
 /// <summary>
-/// 安全事件（登录成功/失败、登出等）。只能由 EventService.Security 写入
+/// 安全事件（登录成功/失败、登出等）。只能由 EventService.SecurityAsync 写入
 /// （specs/backend/logging-security.md「审计与安全事件受控值」）；EventType/Result 持久化为 SCREAMING_SNAKE_CASE。
 /// </summary>
 public class SecurityEventEntity

@@ -4,7 +4,7 @@
 
 **Architecture:** `ITransactionExecutor` resolves a scoped business service inside a new DI scope for each attempt, sharing that scope's `ProjectDbContext` across repositories. EF's configured execution strategy retries pre-commit transient failures. Once commit begins, failures propagate without replay because the commit outcome may be unknown.
 
-**Spec:** `specs/backend/architecture.md` transaction section; database settings in `specs/backend/infrastructure.md`.
+**Spec:** `specs/backend/transactions.md`; database settings in `specs/backend/infrastructure.md`.
 
 ## Tasks
 

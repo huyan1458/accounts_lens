@@ -13,6 +13,7 @@ internal sealed class VaultAccountConfiguration : IEntityTypeConfiguration<Vault
         builder.Property(account => account.Provider).HasMaxLength(48).IsRequired();
         builder.Property(account => account.DisplayName).HasMaxLength(120).IsRequired();
         builder.Property(account => account.MaskedLoginName).HasMaxLength(16).IsRequired();
+        builder.Property(account => account.IsStarred).HasDefaultValue(false);
         builder.Property(account => account.Revision).IsConcurrencyToken();
         builder.HasOne<UserEntity>().WithMany().HasForeignKey(account => account.OwnerId)
             .OnDelete(DeleteBehavior.Restrict)

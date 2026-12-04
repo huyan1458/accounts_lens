@@ -15,7 +15,8 @@ var staleFiles = new List<string>();
 foreach (var (name, content) in files)
 {
     var path = Path.Combine(outputDirectory, name);
-    if (File.Exists(path) && File.ReadAllText(path) == content)
+    var bytes = Encoding.UTF8.GetBytes(content);
+    if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
     {
         continue;
     }
@@ -27,7 +28,7 @@ foreach (var (name, content) in files)
     }
 
     Directory.CreateDirectory(outputDirectory);
-    File.WriteAllText(path, content, new UTF8Encoding(false));
+    File.WriteAllBytes(path, bytes);
     Console.WriteLine($"Generated {name}");
 }
 

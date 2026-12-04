@@ -1,40 +1,36 @@
-# Spec Index
+# 规范索引
 
-本目录是实现行为和验收标准的唯一事实来源。开发前必须先阅读相关 spec，实现后必须对照验收标准验证。
+`specs/` 定义目标行为和验收标准。先读通用规范，再按任务选读专题并补齐联读项。模板交付范围见[模板规范](template.md)，现有工具和命令见 [AGENTS.md](../AGENTS.md)。
 
-spec 按主题拆分为小文件。先阅读任务涉及端的通用必读文件，再按「何时阅读」选择专题，并根据「关联阅读」补齐依赖；不必通读全部。跨端契约改动即使只修改一端代码，也必须阅读两端的相关 spec。
+## 通用必读
 
-spec 描述目标状态，不表示所有要求均已落地；当前工具和运行命令见 [AGENTS.md](../AGENTS.md)。
+- 所有修改先读[验证与交付](validation.md)，按影响范围和交付阶段确定检查项。
+- 后端任务读[架构](backend/architecture.md)，涵盖分层、依赖、事务归属和 C# 约定。
+- 前端任务读[前端概述](frontend/overview.md)。修改源码、工具链或测试时还须读[测试与验证](frontend/testing.md)。
+- 涉及模板复制、命名、工具链、首次启动或发布流程时读[模板规范](template.md)。
 
-## 一、后端约定（backend/）
+## 按任务选读
 
-| 文件 | 内容 | 何时阅读 | 关联阅读 |
-| ---- | ---- | -------- | -------- |
-| [architecture.md](backend/architecture.md) | 设计原则、核心技术选型、DDD-lite 分层、事务边界、HTTP 幂等、C# 编码规范 | 任何后端任务（通用必读） | HTTP 幂等：[API 设计](backend/api-design.md) |
-| [api-design.md](backend/api-design.md) | `/api` 路由、版本管理、响应 envelope、错误码、JSON/枚举契约、认证会话、开发文档 | HTTP 端点、响应结构、错误码、公开契约枚举/序列化、认证会话改动 | 公开契约枚举/序列化：[契约生成](frontend/build-and-contracts.md)；认证会话：[基础设施](backend/infrastructure.md)、[前端认证](frontend/auth.md)、[请求错误处理](frontend/state-and-data.md) |
-| [infrastructure.md](backend/infrastructure.md) | PostgreSQL/EF Core、Redis、凭据、健康检查、启动 migration/Seeder | 数据库、缓存、配置、启动流程、部署改动 | 涉及日志或凭据处理：[日志与敏感数据](backend/logging-security.md)；健康路由：[API 设计](backend/api-design.md) |
-| [logging-security.md](backend/logging-security.md) | 审计/安全事件受控值、敏感数据与脱敏、Serilog 运行日志 | 日志、审计、安全事件、脱敏相关改动 | 调整 API 输出：[API 设计](backend/api-design.md) |
+| 涉及内容 | 专题 |
+| --- | --- |
+| HTTP 路由、版本、校验、响应、错误码、序列化、认证、限流、幂等 | [API 设计](backend/api-design.md) |
+| 多步写入、提交、回滚、隔离级别、重试 | [数据库事务](backend/transactions.md) |
+| PostgreSQL、Redis、配置、凭据、启动、迁移、健康检查、可信代理、部署 | [基础设施](backend/infrastructure.md) |
+| 日志、审计、安全事件、敏感数据 | [日志与脱敏](backend/logging-security.md) |
+| 状态归属、请求、缓存、错误处理 | [状态与数据](frontend/state-and-data.md) |
+| 组件、样式、主题、布局、交互 | [界面设计](frontend/ui-and-design.md) |
+| 登录、会话、受保护路由、浏览器安全 | [前端认证](frontend/auth.md) |
+| 页面、路由、表单、国际化 | [路由与表单](frontend/routing-forms-i18n.md) |
+| 构建、别名、格式化、性能、枚举生成 | [构建与契约](frontend/build-and-contracts.md) |
+| 账号、凭据版本、TOTP、解锁和历史清除 | [账号凭据库](features/vault.md) |
 
-## 二、前端约定（frontend/）
+新增业务领域时在 `features/` 下单独建文件并登记到上表。
 
-| 文件 | 内容 | 何时阅读 | 关联阅读 |
-| ---- | ---- | -------- | -------- |
-| [overview.md](frontend/overview.md) | 设计原则、React 19、源码命名/缩进/格式/导入约定、技术栈总结 | 任何前端任务（通用必读） | 工具配置或格式化执行方式：[构建工具](frontend/build-and-contracts.md) |
-| [state-and-data.md](frontend/state-and-data.md) | Zustand、fetch、TanStack Query、请求错误处理、状态归属 | 数据获取、缓存、全局状态、错误处理改动 | 请求/响应/错误契约：[后端 API](backend/api-design.md)；会话失效：[认证](frontend/auth.md) |
-| [ui-and-design.md](frontend/ui-and-design.md) | Ant Design、样式、深色模式、响应式/骨架屏/空状态/错误边界 | UI 组件、样式、视觉与交互改动 | 主题等全局状态：[状态与数据](frontend/state-and-data.md) |
-| [auth.md](frontend/auth.md) | Cookie Session、会话失效、XSS/CSRF 防护 | 登录、会话、前端安全相关改动 | [后端 API](backend/api-design.md)、[状态与数据](frontend/state-and-data.md) |
-| [routing-forms-i18n.md](frontend/routing-forms-i18n.md) | React Router、表单验证、i18n | 新增页面/路由、表单、多语言相关改动 | 受保护路由：[认证](frontend/auth.md)；表单提交请求：[状态与数据](frontend/state-and-data.md) |
-| [build-and-contracts.md](frontend/build-and-contracts.md) | 枚举契约生成、Vite/别名配置、Prettier、性能优化 | 构建配置、格式化工具、性能，或任一端的公开契约枚举/序列化改动 | 契约生成：[后端 API](backend/api-design.md) |
-| [testing.md](frontend/testing.md) | 测试分层、覆盖率目标、本地分级验证 V0–V3 | 任何前端源码或工具链改动（验证范围必读）、编写测试 | 当前测试工具和命令：[AGENTS.md](../AGENTS.md) |
+## 联读规则
 
-## 三、业务功能 spec
+跨端契约变更即使只改一端，也须阅读两端相关规范。
 
-| 文件 | 内容 | 何时阅读 |
-| ---- | ---- | -------- |
-| [vault.md](features/vault.md) | 账号、凭据版本、TOTP、解锁、加密及历史清除 | 凭据库任一功能或契约改动 |
-
-## 四、模板约定
-
-| 文件 | 内容 | 何时阅读 |
-| ---- | ---- | -------- |
-| [template.md](template.md) | 模板范围、项目初始化、独立保存和验收 | 模板复制、命名替换、工具链或首次启动流程改动 |
+- 请求、响应或错误契约变更联读《API 设计》和《状态与数据》。公开枚举或序列化变更联读《API 设计》和《构建与契约》。
+- 认证与会话联读《API 设计》《基础设施》《前端认证》和《状态与数据》。
+- 数据库重试联读《数据库事务》和《基础设施》。健康路由联读《基础设施》和《API 设计》。
+- 涉及凭据、日志或审计输出时联读《日志与脱敏》。涉及主题状态或表单请求时联读《状态与数据》。

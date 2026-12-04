@@ -1,11 +1,8 @@
-using System.Net;
-using AccountsLens.Application.Api;
 using AccountsLens.Application.Auth;
 using AccountsLens.Application.Events;
 using AccountsLens.Application.Options;
 using AccountsLens.Application.Persistence.Models;
 using AccountsLens.Application.Persistence.Repositories;
-using AccountsLens.Contracts;
 using AccountsLens.Contracts.Auth;
 using Microsoft.Extensions.Options;
 
@@ -16,10 +13,11 @@ public sealed class AuthService(
     ISessionStore sessions,
     IEventService events,
     ICurrentUser currentUser,
-    IOptions<AuthOptions> options)
+    IOptions<AuthOptions> options,
+    ILogger<AuthService> logger)
     : ServiceBase<UserEntity, Guid>(repository), IAuthService
 {
-    public async Task<LoginResult> LoginAsync(LoginRequest request,
+    public async Task<LoginResult?> LoginAsync(LoginRequest request,
         CancellationToken cancellationToken = default)
     {
         var email = request.Email.Trim().ToLowerInvariant();
@@ -33,20 +31,36 @@ public sealed class AuthService(
             await events.SecurityAsync(SecurityEventType.LoginFailed, EventResult.Denied,
                 cancellationToken: cancellationToken);
             await SaveChangesAsync(cancellationToken);
-            throw new ApiException(HttpStatusCode.Unauthorized, ErrorCode.InvalidCredentials,
-                "邮箱或密码错误");
+            return null;
         }
 
         var session = new AuthSession(user.Id, user.Email, user.Role.ToString(),
             DateTimeOffset.UtcNow);
         var sessionId = await sessions.CreateAsync(session,
             TimeSpan.FromHours(options.Value.SessionIdleTimeoutHours));
-        await events.SecurityAsync(SecurityEventType.LoginSucceeded, EventResult.Success,
-            actorUserId: user.Id, actorRole: user.Role.ToString(),
-            cancellationToken: cancellationToken);
-        await SaveChangesAsync(cancellationToken);
+        try
+        {
+            await events.SecurityAsync(SecurityEventType.LoginSucceeded, EventResult.Success,
+                actorUserId: user.Id, actorRole: user.Role.ToString(),
+                cancellationToken: cancellationToken);
+            await SaveChangesAsync(cancellationToken);
 
-        return new LoginResult(sessionId, Map(user));
+            return new LoginResult(sessionId, Map(user));
+        }
+        catch
+        {
+            // 清理独立于请求取消，保留原异常，不记录会话内容。
+            try
+            {
+                await sessions.RemoveAsync(sessionId);
+            }
+            catch (Exception)
+            {
+                logger.LogError("Failed to revoke a new session after login failed");
+            }
+
+            throw;
+        }
     }
 
     public async Task LogoutAsync(string sessionId, CancellationToken cancellationToken = default)

@@ -37,7 +37,7 @@ public enum ErrorCode
     /// <summary>请求超过登录接口限流阈值（429）。</summary>
     RateLimitExceeded,
 
-    /// <summary>幂等键已被不同资源 ID、查询参数或正文的请求占用（409，specs/backend/architecture.md「HTTP 幂等请求边界」）。</summary>
+    /// <summary>幂等键已被不同资源 ID、查询参数或正文的请求占用（409，specs/backend/api-design.md「HTTP 幂等请求边界」）。</summary>
     IdempotencyKeyReused,
 
     /// <summary>相同幂等键的请求正在执行中，尚未产生可重放结果（409）。</summary>

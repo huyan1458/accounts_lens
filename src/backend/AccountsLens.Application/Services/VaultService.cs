@@ -61,8 +61,8 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
             ?? throw VaultErrors.AccountNotFound();
 
     public async Task<PagedResult<VaultHistoryEntry>> HistoryAsync(Guid ownerId, Guid accountId, int page,
-        int pageSize, CancellationToken cancellationToken) =>
-        await repository.FindHistoryAsync(ownerId, accountId, page, pageSize, cancellationToken)
+        int pageSize, bool currentOnly, CancellationToken cancellationToken) =>
+        await repository.FindHistoryAsync(ownerId, accountId, page, pageSize, currentOnly, cancellationToken)
             ?? throw VaultErrors.AccountNotFound();
 
     public async Task<VaultCredentialValue> RevealAsync(Guid ownerId, Guid accountId, Guid versionId,
@@ -170,6 +170,7 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
             account.HasTotp = request.Totp.Value is not null;
         }
 
+        account.IsStarred = request.IsStarred ?? account.IsStarred;
         account.Provider = request.Provider ?? account.Provider;
         account.DisplayName = request.DisplayName?.Trim() ?? account.DisplayName;
         account.MaskedLoginName = request.LoginName is null ? account.MaskedLoginName : Mask(request.LoginName);

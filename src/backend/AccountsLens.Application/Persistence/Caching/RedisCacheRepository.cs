@@ -45,6 +45,26 @@ public sealed class RedisCacheRepository(IConnectionMultiplexer multiplexer, IOp
 
     private IDatabase Database => multiplexer.GetDatabase();
 
+    public Task<bool> TryAddAsync<T>(string key, T value, TimeSpan expiry) =>
+        Database.StringSetAsync(Prefix(key), JsonSerializer.Serialize(value, SerializerOptions),
+            (Expiration)expiry, When.NotExists);
+
+    public async Task<bool> CompareExchangeAsync<T>(string key, T expected, T? replacement, TimeSpan expiry)
+        where T : class
+    {
+        const string script = """
+            if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
+            if #ARGV == 1 then return redis.call('del', KEYS[1]) end
+            redis.call('psetex', KEYS[1], ARGV[3], ARGV[2])
+            return 1
+            """;
+        var current = JsonSerializer.Serialize(expected, SerializerOptions);
+        RedisValue[] args = replacement is null
+            ? [current]
+            : [current, JsonSerializer.Serialize(replacement, SerializerOptions), (long)expiry.TotalMilliseconds];
+        return (long)await Database.ScriptEvaluateAsync(script, [Prefix(key)], args) == 1;
+    }
+
     public async Task<T?> GetAsync<T>(string key)
     {
         var value = await Database.StringGetAsync(Prefix(key));

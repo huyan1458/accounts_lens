@@ -55,8 +55,8 @@ public static class PersistenceServiceCollectionExtensions
             options.UseNpgsql(connection.ConnectionString, npgsql =>
                     npgsql.SetPostgresVersion(17, 0)
                         .CommandTimeout(settings.CommandTimeoutSeconds)
-                        .EnableRetryOnFailure(settings.MaxRetryCount,
-                            TimeSpan.FromSeconds(settings.MaxRetryDelaySeconds), null))
+                        .ExecutionStrategy(dependencies => new DatabaseExecutionStrategy(dependencies,
+                            settings.MaxRetryCount, TimeSpan.FromSeconds(settings.MaxRetryDelaySeconds))))
                 .UseSnakeCaseNamingConvention()
                 .EnableSensitiveDataLogging(false)
                 .EnableDetailedErrors(environment.IsDevelopment());

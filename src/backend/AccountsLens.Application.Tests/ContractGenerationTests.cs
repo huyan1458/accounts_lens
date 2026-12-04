@@ -24,6 +24,18 @@ public class ContractGenerationTests
         Assert.Contains(@"'it\'s-ready'", files["enums.generated.ts"]);
     }
 
+    [Fact]
+    public void DuplicatePublicTypeNamesAreRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            EnumContractGenerator.Render([typeof(ProbeStatus), typeof(OtherContract.ProbeStatus)]));
+    }
+
+    public static class OtherContract
+    {
+        public enum ProbeStatus { Ready }
+    }
+
     public enum ProbeStatus : byte
     {
         [JsonStringEnumMemberName("ready-now")] Ready,

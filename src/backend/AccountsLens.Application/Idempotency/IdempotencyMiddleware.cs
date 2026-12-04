@@ -10,16 +10,7 @@ using Microsoft.Net.Http.Headers;
 
 namespace AccountsLens.Application.Idempotency;
 
-/// <summary>
-/// Idempotency-Key 幂等边界（specs/backend/architecture.md「HTTP 幂等请求边界」）。仅处理携带 Idempotency-Key 的
-/// /api/ 状态变更请求；其余请求直接放行。
-///
-/// 流程：按（操作者 + 方法 + 路由模板 + 键）定位记录——
-/// 已完成记录：指纹一致重放原响应（含 Set-Cookie / Cache-Control），不一致 409 IDEMPOTENCY_KEY_REUSED；
-/// 无记录：抢分布式锁占位执行，仅 2xx 且未超限的响应入库供重放；
-/// 失败/异常不占键，客户端可用同键安全重试；并发同键在执行中返回 409 IDEMPOTENCY_KEY_IN_PROGRESS。
-/// 注册顺序须在认证授权之后（依赖操作者身份与路由模板）。
-/// </summary>
+/// <summary>认证授权之后执行。占位、续期、完成和清理共用一个键，见 API 幂等规范。</summary>
 public sealed class IdempotencyMiddleware(RequestDelegate next)
 {
     public sealed class Bypass;
@@ -60,44 +51,96 @@ public sealed class IdempotencyMiddleware(RequestDelegate next)
                             context.Request.Path.Value ?? string.Empty;
         var actor = currentUser.UserId?.ToString() ?? "anonymous";
         var scope = RequestFingerprint.ComputeScope(actor, context.Request.Method, routeTemplate, key);
-        var lockKey = scope + ":lock";
-        var lockTtl = TimeSpan.FromSeconds(options.Value.InProgressLockSeconds);
-
-        var existing = await cache.GetAsync<IdempotencyRecord>(scope);
-        if (existing is not null)
+        var ttl = TimeSpan.FromSeconds(options.Value.InProgressLockSeconds);
+        var pending = new IdempotencyRecord { Fingerprint = fingerprint, Owner = Guid.NewGuid() };
+        if (!await cache.TryAddAsync(scope, pending, ttl))
         {
-            await HandleExistingRecordAsync(context, existing, fingerprint);
-            return;
-        }
-
-        var lockToken = await cache.AcquireLockAsync(lockKey, lockTtl);
-        if (lockToken is null)
-        {
-            // 并发请求刚抢到锁但尚未写入占位记录：重读一次，仍无记录则报告执行中。
-            existing = await cache.GetAsync<IdempotencyRecord>(scope);
+            var existing = await cache.GetAsync<IdempotencyRecord>(scope);
             if (existing is not null)
             {
                 await HandleExistingRecordAsync(context, existing, fingerprint);
-                return;
             }
-
-            await ApiResults.WriteErrorAsync(context, HttpStatusCode.Conflict,
-                ErrorCode.IdempotencyKeyInProgress, "相同幂等键的请求正在执行中");
+            else
+            {
+                // 占位刚消失时保守返回冲突，避免在结果不确定时再次执行。
+                await WriteInProgressAsync(context);
+            }
             return;
         }
 
+        using var stop = new CancellationTokenSource();
+        var renewal = RenewAsync(cache, scope, pending, ttl, logger, stop.Token);
+        var originalBody = context.Response.Body;
+        await using var buffer = new MemoryStream();
+        IdempotencyRecord? completed = null;
         try
         {
-            await cache.SetAsync(scope, new IdempotencyRecord { Fingerprint = fingerprint }, lockTtl);
-            await ExecuteAndCaptureAsync(context, cache, options.Value, scope, fingerprint, logger);
+            context.Response.Body = buffer;
+            await next(context);
+            if (context.Response.StatusCode is >= 200 and < 300 && buffer.Length <= options.Value.MaxStoredResponseBytes)
+            {
+                completed = new IdempotencyRecord
+                {
+                    Fingerprint = fingerprint,
+                    Completed = true,
+                    StatusCode = context.Response.StatusCode,
+                    ContentType = context.Response.ContentType,
+                    SetCookie = context.Response.Headers.SetCookie.OfType<string>().ToArray(),
+                    CacheControl = context.Response.Headers.CacheControl.ToString(),
+                    Body = Convert.ToBase64String(buffer.ToArray())
+                };
+            }
+            else if (buffer.Length > options.Value.MaxStoredResponseBytes)
+            {
+                logger.LogWarning("Idempotent response exceeds {MaxBytes} bytes", options.Value.MaxStoredResponseBytes);
+            }
         }
         finally
         {
-            await cache.ReleaseLockAsync(lockKey, lockToken);
+            context.Response.Body = originalBody;
+            await stop.CancelAsync();
+            await renewal;
+            await UpdateReservationAsync(cache, scope, pending, completed,
+                TimeSpan.FromHours(options.Value.StoredResponseTtlHours), logger);
         }
+
+        buffer.Position = 0;
+        await buffer.CopyToAsync(originalBody, context.RequestAborted);
     }
 
-    private async Task HandleExistingRecordAsync(HttpContext context, IdempotencyRecord record,
+    private static async Task RenewAsync(ICacheRepository cache, string key, IdempotencyRecord pending,
+        TimeSpan ttl, ILogger logger, CancellationToken stop)
+    {
+        using var timer = new PeriodicTimer(ttl / 3);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stop))
+            {
+                if (await UpdateReservationAsync(cache, key, pending, pending, ttl, logger) == false) return;
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    private static async Task<bool?> UpdateReservationAsync(ICacheRepository cache, string key,
+        IdempotencyRecord pending, IdempotencyRecord? replacement, TimeSpan ttl, ILogger logger)
+    {
+        try
+        {
+            if (await cache.CompareExchangeAsync(key, pending, replacement, ttl)) return true;
+            logger.LogWarning("Idempotency reservation no longer owned");
+        }
+        catch (Exception error)
+        {
+            // 业务可能已提交。缓存故障不能替换原结果或异常。
+            logger.LogWarning("Idempotency update failed ({ErrorType})", error.GetType().Name);
+            // 所有权未知，下一个周期仍可尝试续期。
+            return null;
+        }
+        return false;
+    }
+
+    private static async Task HandleExistingRecordAsync(HttpContext context, IdempotencyRecord record,
         string fingerprint)
     {
         if (record.Fingerprint != fingerprint)
@@ -109,67 +152,16 @@ public sealed class IdempotencyMiddleware(RequestDelegate next)
 
         if (!record.Completed)
         {
-            await ApiResults.WriteErrorAsync(context, HttpStatusCode.Conflict,
-                ErrorCode.IdempotencyKeyInProgress, "相同幂等键的请求正在执行中");
+            await WriteInProgressAsync(context);
             return;
         }
 
         await ReplayAsync(context, record);
     }
 
-    private async Task ExecuteAndCaptureAsync(HttpContext context, ICacheRepository cache,
-        IdempotencyOptions options, string recordKey, string fingerprint,
-        ILogger<IdempotencyMiddleware> logger)
-    {
-        var originalBody = context.Response.Body;
-        await using var buffer = new MemoryStream();
-        context.Response.Body = buffer;
-        try
-        {
-            await next(context);
-        }
-        catch
-        {
-            // 失败不占键：客户端修正后可用同一键安全重试。
-            context.Response.Body = originalBody;
-            await cache.RemoveAsync(recordKey);
-            throw;
-        }
-
-        context.Response.Body = originalBody;
-
-        if (context.Response.StatusCode is >= 200 and < 300 && buffer.Length <= options.MaxStoredResponseBytes)
-        {
-            var record = new IdempotencyRecord
-            {
-                Fingerprint = fingerprint,
-                Completed = true,
-                StatusCode = context.Response.StatusCode,
-                ContentType = context.Response.ContentType,
-                SetCookie = context.Response.Headers.SetCookie
-                    .Where(value => value is not null)
-                    .Select(value => value!)
-                    .ToArray(),
-                CacheControl = context.Response.Headers.CacheControl.ToString(),
-                Body = Convert.ToBase64String(buffer.ToArray())
-            };
-            await cache.SetAsync(recordKey, record,
-                TimeSpan.FromHours(options.StoredResponseTtlHours));
-        }
-        else
-        {
-            await cache.RemoveAsync(recordKey);
-            if (buffer.Length > options.MaxStoredResponseBytes)
-            {
-                logger.LogWarning(
-                    "Idempotent response over {MaxBytes} bytes is not stored. {Method} {Path}",
-                    options.MaxStoredResponseBytes, context.Request.Method, context.Request.Path.Value);
-            }
-        }
-
-        buffer.Position = 0;
-        await buffer.CopyToAsync(originalBody);
-    }
+    private static Task WriteInProgressAsync(HttpContext context) =>
+        ApiResults.WriteErrorAsync(context, HttpStatusCode.Conflict,
+            ErrorCode.IdempotencyKeyInProgress, "相同幂等键的请求正在执行中");
 
     private static async Task ReplayAsync(HttpContext context, IdempotencyRecord record)
     {

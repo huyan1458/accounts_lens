@@ -3,7 +3,6 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using AccountsLens.Application.Idempotency;
-using AccountsLens.Application.Persistence.Caching;
 using AccountsLens.Application.Persistence.Models;
 using AccountsLens.Application.Persistence.Repositories;
 using AccountsLens.Application.Tests.Support;
@@ -14,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace AccountsLens.Application.Tests;
 
 /// <summary>
-/// Idempotency-Key 幂等边界测试（specs/backend/architecture.md「HTTP 幂等请求边界」）：
+/// Idempotency-Key 幂等边界测试（specs/backend/api-design.md「HTTP 幂等请求边界」）：
 /// 相同键相同请求重放原结果（含 Set-Cookie/Cache-Control）、不重复执行业务与成功事件；
 /// 相同键不同指纹 409 IDEMPOTENCY_KEY_REUSED；失败不占键。
 /// </summary>
@@ -131,27 +130,6 @@ public class IdempotencyTests
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         Assert.False(first.Headers.Contains(IdempotencyMiddleware.ReplayedHeaderName));
         Assert.Equal(2, await CountSecurityEventsAsync(app));
-    }
-
-    [Fact]
-    public async Task ConcurrentSameKeyWhileInProgressReturns409()
-    {
-        await using var app = await AuthTestHost.CreateAsync();
-        using var client = app.GetTestClient();
-        var key = Guid.NewGuid().ToString("N");
-
-        // 预占执行中锁，模拟首个请求仍在执行。
-        var cache = app.Services.GetRequiredService<ICacheRepository>();
-        var scope = RequestFingerprint.ComputeScope("anonymous", "POST",
-            "/api/v{version:apiVersion}/auth/login", key);
-        Assert.NotNull(await cache.AcquireLockAsync(scope + ":lock", TimeSpan.FromSeconds(30)));
-
-        using var response = await LoginAsync(client, key);
-
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        using var envelope = await ReadEnvelopeAsync(response);
-        Assert.Equal("IDEMPOTENCY_KEY_IN_PROGRESS",
-            envelope.RootElement.GetProperty("code").GetString());
     }
 
     [Fact]

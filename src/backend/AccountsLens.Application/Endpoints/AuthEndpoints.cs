@@ -33,6 +33,11 @@ public static class AuthEndpoints
         CancellationToken cancellationToken)
     {
         var result = await authService.LoginAsync(request, cancellationToken);
+        if (result is null)
+        {
+            throw new ApiException(HttpStatusCode.Unauthorized, ErrorCode.InvalidCredentials,
+                "邮箱或密码错误");
+        }
 
         var options = authOptions.Value;
         httpContext.Response.Cookies.Append(options.CookieName, result.SessionId, new CookieOptions

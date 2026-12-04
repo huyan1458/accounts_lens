@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using AccountsLens.Application.Auth;
 using AccountsLens.Application.Events;
 using AccountsLens.Application.Persistence.Models;
@@ -65,7 +67,24 @@ public static class DevelopmentSeedExtensions
         await events.AuditAsync(AuditAction.UserCreated, AuditResourceType.User, user.Id.ToString(),
             EventResult.Success, actorUserId: user.Id, actorRole: user.Role.ToString(),
             cancellationToken: cancellationToken);
-        await users.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await users.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException error) when (error.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "users", ConstraintName: "ix_users_email" })
+        {
+            // 并发实例可能已提交。用独立作用域确认，避免复用本次失败的待保存变更。
+            await using var check = app.Services.CreateAsyncScope();
+            var persisted = check.ServiceProvider.GetRequiredService<IRepository<UserEntity, Guid>>();
+            if (!await persisted.AnyAsync(u => u.Email == normalizedEmail, cancellationToken))
+            {
+                throw;
+            }
+
+            return;
+        }
+
         logger.Information("Development seed created admin user {UserId}", user.Id);
     }
 }

@@ -36,7 +36,24 @@ function QueryProvider({ children, onSessionExpired }: AppProvidersProps) {
 
 export function AppProviders({ children, onSessionExpired }: AppProvidersProps) {
   return (
-    <ConfigProvider locale={zhCN}>
+    <ConfigProvider
+      locale={zhCN}
+      button={{ autoInsertSpace: false }}
+      theme={{
+        token: {
+          colorPrimary: '#6554e8',
+          borderRadius: 9,
+          controlHeight: 38,
+          fontFamily: 'inherit',
+          colorText: '#222536',
+          colorBorder: '#dfe1e9',
+        },
+        components: {
+          Button: { primaryShadow: 'none' },
+          Segmented: { itemSelectedColor: '#614dde' },
+        },
+      }}
+    >
       <AntdApp component={false}>
         <QueryProvider onSessionExpired={onSessionExpired}>{children}</QueryProvider>
       </AntdApp>

@@ -1,7 +1,7 @@
 namespace AccountsLens.Application.Persistence.Models;
 
 /// <summary>
-/// 审计日志。只能由 EventService.Audit 写入（specs/backend/logging-security.md「审计与安全事件受控值」）；
+/// 审计日志。只能由 EventService.AuditAsync 写入（specs/backend/logging-security.md「审计与安全事件受控值」）；
 /// Action/Result 持久化为 SCREAMING_SNAKE_CASE，ResourceType 为 PascalCase。
 /// </summary>
 public class AuditLogEntity

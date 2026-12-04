@@ -9,10 +9,10 @@ namespace AccountsLens.Application.Services;
 public interface IAuthService
 {
     /// <summary>
-    /// 校验邮箱密码并创建服务端会话。失败抛出 401 INVALID_CREDENTIALS 的 ApiException，
-    /// 并记录 LoginFailed 安全事件；成功记录 LoginSucceeded。
+    /// 凭据无效时保存 LoginFailed 事件并返回 null。
+    /// 成功时创建会话、保存 LoginSucceeded 事件并返回登录结果。
     /// </summary>
-    Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default);
+    Task<LoginResult?> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// 使会话失效并记录 Logout 安全事件。

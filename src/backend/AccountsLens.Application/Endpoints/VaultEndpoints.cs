@@ -66,11 +66,12 @@ internal static class VaultEndpoints
         return ApiResults.Ok(await service.ListAsync(user.UserId!.Value, number, size, cancellationToken));
     }
 
-    private static async Task<IResult> HistoryAsync(Guid id, int? page, int? pageSize, ICurrentUser user,
+    private static async Task<IResult> HistoryAsync(Guid id, int? page, int? pageSize, bool? currentOnly,
+        ICurrentUser user,
         VaultService service, CancellationToken cancellationToken)
     {
         var (number, size) = Pagination(page, pageSize);
-        return ApiResults.Ok(await service.HistoryAsync(user.UserId!.Value, id, number, size, cancellationToken));
+        return ApiResults.Ok(await service.HistoryAsync(user.UserId!.Value, id, number, size, currentOnly ?? false, cancellationToken));
     }
 
     private static async Task<IResult> UnlockAsync(UnlockVault request, HttpContext context,

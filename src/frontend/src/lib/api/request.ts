@@ -1,4 +1,4 @@
-import { AppError, getHttpErrorMessage } from '@/lib/api/app-error'
+import { AppError, responseError } from '@/lib/api/app-error'
 import type { RequestAuth } from '@/lib/api/app-error'
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'credentials'> {
@@ -36,12 +36,38 @@ function isEnvelope(value: unknown): value is SuccessEnvelope | FailureEnvelope 
   )
 }
 
-/** JSON business API requests only. Fetch does not retry or display UI feedback. */
-export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+type RequiredData = ApiRequestOptions & { response?: 'required' }
+type OptionalData = ApiRequestOptions & { response: 'optional' }
+type NoData = ApiRequestOptions & { response: 'void' }
+type Options = RequiredData | OptionalData | NoData
+
+export function apiRequest<T>(path: string, options?: RequiredData): Promise<T>
+export function apiRequest<T>(path: string, options: OptionalData): Promise<T | undefined>
+export function apiRequest(path: string, options: NoData): Promise<void>
+export function apiRequest(path: string, options?: Options) {
+  return request(path, options)
+}
+
+// TanStack Query reserves undefined for missing cache entries.
+export function apiQuery<T>(path: string, options?: RequiredData): Promise<T>
+export function apiQuery<T>(path: string, options: OptionalData): Promise<T | null>
+export function apiQuery(path: string, options: NoData): Promise<null>
+export async function apiQuery(path: string, options?: Options) {
+  return (await request(path, options)) ?? null
+}
+
+async function request(path: string, options: Options = {}): Promise<unknown> {
   // Keep credentialed requests on this application's API origin.
   if (!path.startsWith('/api/')) throw new TypeError('API paths must start with /api/')
 
-  const { json, timeoutMs = 15_000, auth = 'required', signal, ...init } = options
+  const {
+    response: mode = 'required',
+    json,
+    timeoutMs = 15_000,
+    auth = 'required',
+    signal,
+    ...init
+  } = options
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new RangeError('timeoutMs must be a positive finite number')
   }
@@ -78,13 +104,12 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       credentials: 'include',
       signal: controller.signal,
     })
-    if (response.status === 204) return undefined as T
 
     // Read inside the timeout/cancellation scope: receiving headers isn't completion.
-    const text = await response.text()
+    const text = response.status === 204 ? undefined : await response.text()
     let payload: unknown
     try {
-      payload = JSON.parse(text)
+      payload = text === undefined ? { succeed: true } : JSON.parse(text)
     } catch (cause) {
       if (response.ok) {
         throw new AppError('protocol', '服务器响应格式异常，请稍后重试', {
@@ -100,38 +125,27 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     const traceId = envelope?.traceId ?? response.headers.get('X-Trace-Id') ?? undefined
     if (!response.ok || envelope?.succeed === false) {
       const failure = envelope?.succeed === false ? envelope : undefined
-      const isBusiness =
-        failure !== undefined &&
-        response.status < 500 &&
-        response.status !== 408 &&
-        response.status !== 429
-      throw new AppError(
-        isBusiness ? 'business' : 'http',
-        isBusiness ? failure.message : getHttpErrorMessage(response.status),
-        {
-          status: response.status,
-          code: failure?.code,
-          traceId,
-          details: failure?.details,
-          auth,
-        },
-      )
+      throw responseError(response.status, failure?.message, {
+        code: failure?.code,
+        traceId,
+        details: failure?.details,
+        auth,
+      })
     }
-    if (!envelope) {
+    if (!envelope || (mode === 'required' && envelope.data === undefined)) {
       throw new AppError('protocol', '服务器响应格式异常，请稍后重试', {
         status: response.status,
         traceId,
         auth,
       })
     }
-    return envelope.data as T
+    return mode === 'void' ? undefined : envelope.data
   } catch (cause) {
     if (cancellation === 'caller') throw new DOMException('请求已取消', 'AbortError')
     if (cause instanceof AppError) throw cause
     // A broken response body must not hide an HTTP failure already received in headers.
     if (response && !response.ok) {
-      throw new AppError('http', getHttpErrorMessage(response.status), {
-        status: response.status,
+      throw responseError(response.status, undefined, {
         traceId: response.headers.get('X-Trace-Id') ?? undefined,
         auth,
         cause,

@@ -41,7 +41,8 @@ public sealed record PasswordUpdate(string? Value)
 public sealed record TotpUpdate(TotpCredential? Value);
 
 public sealed record UpdateVaultAccount(long ExpectedRevision, string? Provider = null,
-    string? DisplayName = null, string? LoginName = null, PasswordUpdate? Password = null, TotpUpdate? Totp = null)
+    string? DisplayName = null, string? LoginName = null, PasswordUpdate? Password = null, TotpUpdate? Totp = null,
+    bool? IsStarred = null)
 {
     public override string ToString() => nameof(UpdateVaultAccount);
 }
@@ -56,10 +57,10 @@ public sealed record VaultUnlockResult(DateTimeOffset ExpiresAt);
 public sealed record VaultAccountReceipt(Guid Id, long Revision);
 
 public sealed record VaultAccountSummary(Guid Id, string Provider, string DisplayName, string MaskedLoginName,
-    bool HasPassword, bool HasTotp, long Revision, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    bool HasPassword, bool HasTotp, bool IsStarred, long Revision, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
 public sealed record VaultHistoryEntry(Guid Id, CredentialKind Kind, CredentialChange Change, long Revision,
-    DateTimeOffset ChangedAt, Guid ChangedByUserId);
+    DateTimeOffset ChangedAt, Guid ChangedByUserId, bool IsCurrent);
 
 public sealed record VaultCredentialValue(CredentialKind Kind, string? Value = null, TotpCredential? Totp = null)
 {

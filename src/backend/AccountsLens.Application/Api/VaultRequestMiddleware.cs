@@ -103,7 +103,8 @@ internal sealed class VaultRequestMiddleware(RequestDelegate next)
 
     private Task InvokeWithFingerprintAsync(HttpContext context, string scope, ReadOnlyMemory<byte> body)
     {
-        var fingerprint = RequestFingerprint.ComputeBuffered(context.Request, body, rejectAmbiguousProperties: true);
+        var fingerprint = RequestFingerprint.ComputeBuffered(context.Request, body,
+            rejectAmbiguousProperties: true, sortQueryValues: true);
         context.Items[OperationKey] = new VaultOperation(scope, Encoding.UTF8.GetBytes(fingerprint));
         return next(context);
     }

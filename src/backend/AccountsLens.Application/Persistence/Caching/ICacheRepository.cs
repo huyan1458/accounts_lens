@@ -8,6 +8,12 @@ namespace AccountsLens.Application.Persistence.Caching;
 /// </summary>
 public interface ICacheRepository
 {
+    /// <summary>仅在键不存在时写入。</summary>
+    Task<bool> TryAddAsync<T>(string key, T value, TimeSpan expiry);
+
+    /// <summary>原子比较序列化值。匹配时替换并刷新期限，replacement 为 null 时删除。</summary>
+    Task<bool> CompareExchangeAsync<T>(string key, T expected, T? replacement, TimeSpan expiry) where T : class;
+
     /// <summary>
     /// 读取并反序列化缓存值；键不存在或已过期返回 default。
     /// </summary>

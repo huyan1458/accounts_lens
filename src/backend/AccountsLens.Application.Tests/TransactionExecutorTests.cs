@@ -22,6 +22,75 @@ namespace AccountsLens.Application.Tests;
 public class TransactionExecutorTests
 {
     [PostgresFact]
+    public async Task StandaloneSavesDoNotReplayAfterLosingAcknowledgement()
+    {
+        foreach (var synchronous in new[] { false, true })
+        {
+            await using var database = await TestDatabase.CreateAsync();
+            var interceptor = new LostAcknowledgement();
+            await using var services = await CreateServicesAsync(database, interceptor);
+            await using var scope = services.CreateAsyncScope();
+            var work = scope.ServiceProvider.GetRequiredService<TransactionWork>();
+            await work.AuditUserAsync(Guid.CreateVersion7(), default);
+
+            var error = synchronous
+                ? Assert.Throws<DbUpdateException>(() => work.Db.SaveChanges())
+                : await Assert.ThrowsAsync<DbUpdateException>(() => work.Db.SaveChangesAsync());
+
+            Assert.Same(interceptor.Failure, error.InnerException);
+            Assert.Equal(1, interceptor.Attempts);
+            Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM audit_logs"));
+        }
+    }
+
+    [Fact]
+    public async Task StandaloneSaveRejectsAnOuterRetryLoop()
+    {
+        using var services = PersistenceTestServices.Create();
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccountsLensDbContext>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            db.Database.CreateExecutionStrategy().ExecuteAsync(() => db.SaveChangesAsync()));
+    }
+
+    private sealed class LostAcknowledgement : DbCommandInterceptor
+    {
+        public int Attempts { get; private set; }
+        public Exception Failure { get; } = TransientFailure();
+
+        public override DbDataReader ReaderExecuted(DbCommand command, CommandExecutedEventData eventData,
+            DbDataReader result)
+        {
+            Attempts++;
+            result.Dispose();
+            throw Failure;
+        }
+
+        public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command,
+            CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            return ValueTask.FromResult(ReaderExecuted(command, eventData, result));
+        }
+    }
+
+    [PostgresFact]
+    public async Task SingleSaveAcrossRepositoriesRollsBackAuditWhenUserConstraintFails()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var services = await CreateServicesAsync(database);
+        await using var scope = services.CreateAsyncScope();
+        var work = scope.ServiceProvider.GetRequiredService<TransactionWork>();
+        await work.AddUserAndSaveAsync(Guid.CreateVersion7(), default);
+        var duplicate = NewUser(Guid.CreateVersion7());
+        await work.AuditUserAsync(duplicate.Id, default);
+        await work.Users.AddAsync(duplicate);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => work.Users.SaveChangesAsync());
+        Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM users"));
+        Assert.Equal(0L, await database.ScalarAsync("SELECT COUNT(*) FROM audit_logs"));
+    }
+
+    [PostgresFact]
     public async Task MultipleRepositorySavesAndRemainingChangesCommitTogetherAndReturnResult()
     {
         await using var database = await TestDatabase.CreateAsync();

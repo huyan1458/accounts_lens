@@ -1,6 +1,6 @@
 # Accounts Lens
 
-Accounts Lens 基于 [dotnet-react-template](https://github.com/iamlovedit/dotnet-react-template/tree/ab09d3bb20d03ee0e543ce06bf61959258471668) 初始化。后端采用 .NET 10 Minimal API、PostgreSQL 和 Redis，前端采用 React 19 和 TypeScript。项目提供 Cookie Session 认证、登录限流、[数据库事务封装](docs/transactions.md)、健康检查、结构化日志和幂等请求。后端业务代码按职责组织在 `AccountsLens.Application` 的 `Endpoints/`、`Services/`、`Persistence/` 等目录中。
+Accounts Lens 的模板基线为 [dotnet-react-template @ 8af8489](https://github.com/iamlovedit/dotnet-react-template/tree/8af8489d2bc71a5fa7723ee3c055aa831309c53c)。后端采用 .NET 10 Minimal API、PostgreSQL 和 Redis，前端采用 React 19 和 TypeScript。项目提供 Cookie Session 认证、登录限流、[数据库事务封装](docs/transactions.md)、健康检查、结构化日志和幂等请求。后端业务代码按职责组织在 `AccountsLens.Application` 的 `Endpoints/`、`Services/`、`Persistence/` 等目录中。
 
 ## 依赖
 
@@ -8,6 +8,7 @@ Accounts Lens 基于 [dotnet-react-template](https://github.com/iamlovedit/dotne
 - Node.js 24+
 - pnpm 11+
 - Docker Desktop（用于本地 PostgreSQL 和 Redis）
+- PowerShell 7（用于重命名回归和依赖恢复验证）
 
 ## 快速开始
 
@@ -19,6 +20,8 @@ dotnet user-secrets set --project src/backend/AccountsLens.Application "Connecti
 dotnet user-secrets set --project src/backend/AccountsLens.Application "ConnectionStrings:Redis" "localhost:6379,password=<REDIS_PASSWORD>"
 dotnet run --project src/backend/AccountsLens.Application --launch-profile http
 ```
+
+首次登录前，按[本地配置](docs/configuration.md)设置开发管理员邮箱、密码和凭据库密钥，再启动后端。已有用户可直接使用自己的邮箱登录。未配置凭据库密钥时，账号接口返回 503。
 
 另开一个终端启动前端：
 
@@ -64,8 +67,11 @@ pnpm format:check
 pnpm typecheck
 pnpm lint
 pnpm test
+pnpm test:coverage
 pnpm build
 ```
+
+后端 Debug 构建后，运行 `pwsh -File scripts/verify-recovery.ps1` 可在临时容器中验证 PostgreSQL 和 Redis 中断及恢复。完整检查见[验证与交付](specs/validation.md)。
 
 启动时，后端会对配置的数据库执行待处理的迁移。账号凭据库 API 及验收条件见 [账号凭据库规格](specs/features/vault.md)。
 
@@ -81,8 +87,6 @@ pnpm build
 
 不要把真实密码写入跟踪文件或日志。账号凭据明文由经二次验证的查看接口返回。部署环境通过环境变量或密钥管理系统提供完整连接字符串。
 
-登录接口默认按客户端 IP 每分钟限制 5 次请求；可通过 `RateLimit:LoginPermitLimit` 和 `RateLimit:LoginWindowSeconds` 调整。超过限制返回 429。部署在反向代理后时，需要让应用正确获得真实客户端 IP，否则代理后的所有客户端会共享同一限额。
+登录限流和代理配置见 [API 设计](specs/backend/api-design.md)和[基础设施](specs/backend/infrastructure.md)。升级通用幂等中间件时，先等待旧实例的写入完成，再切换版本。详见[升级说明](docs/configuration.md#idempotency-upgrades)。
 
-前端当前提供基础欢迎页、路由、请求和缓存设施；后端认证端点已实现，前端登录页、身份恢复和受保护路由由具体项目按需接入。Zustand、React Hook Form/Zod、深色主题和 Playwright 是规范中的目标能力，当前尚未安装或实现。
-
-生成和检查契约需要 .NET 10 SDK。运行后端集成测试时，将 `ACCOUNTS_LENS_TEST_POSTGRES` 和 `ACCOUNTS_LENS_TEST_REDIS` 指向独立的测试实例。未设置 `ACCOUNTS_LENS_TEST_POSTGRES` 时，测试会跳过 PostgreSQL 集成用例。
+前端提供欢迎页、路由错误页、请求封装和缓存。账号凭据库目前通过后端 API 使用。集成测试变量、跳过条件和工具依赖见[仓库操作说明](AGENTS.md)。

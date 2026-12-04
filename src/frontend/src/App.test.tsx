@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import App from '@/App'
+import { mockLayout } from '@/features/browser-test'
+
+const user = { id: 'owner', displayName: '测试用户', email: 'user@example.test' }
+const item = {
+  id: 'one',
+  isStarred: false,
+  provider: 'google',
+  displayName: '工作邮箱',
+  maskedLoginName: 'a***',
+  hasTotp: false,
+  updatedAt: '2026-12-01',
+}
+const ok = (data: unknown) => Response.json({ succeed: true, data })
+const denied = () =>
+  Response.json(
+    { succeed: false, code: 'AUTHENTICATION_REQUIRED', message: '未登录' },
+    { status: 401 },
+  )
+const list = (items: unknown[], hasNextPage = false) => ok({ items, hasNextPage })
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const fill = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
+beforeEach(mockLayout)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+it('restores identity and filters custom platforms across API pages in both views', async () => {
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/v1/auth/me') return ok(user)
+    if (path === '/api/v1/accounts?page=1&pageSize=100') return list([item], true)
+    if (path === '/api/v1/accounts?page=2&pageSize=100')
+      return list([{ ...item, id: 'two', provider: 'my-cloud', displayName: '工作云' }])
+    throw Error('Unexpected request')
+  })
+  render(<App />)
+  await screen.findByText('工作云', {}, { timeout: 4000 })
+  fireEvent.click(within(screen.getByRole('navigation')).getByText('my-cloud'))
+  fill('搜索账号', '工作')
+  fireEvent.click(screen.getByRole('radio', { name: '表格' }))
+  expect(within(screen.getByRole('table')).getByText('工作云')).toBeTruthy()
+  expect(screen.queryByText('工作邮箱')).toBeNull()
+  fill('搜索账号', 'missing')
+  click('查看全部账号')
+  expect(screen.getByText('工作邮箱')).toBeTruthy()
+})
+
+it('returns to login on each expired session and allows signing in again', async () => {
+  let attempts = 0
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/me')) return denied()
+    if (path.endsWith('/login')) return ok(user)
+    attempts++
+    return denied()
+  })
+  render(<App />)
+  for (let i = 1; i <= 2; i++) {
+    await screen.findByText('欢迎回来')
+    fill('邮箱', user.email)
+    fill('密码', 'test')
+    click('登录')
+    await waitFor(() => expect(attempts).toBe(i))
+    await screen.findByText('欢迎回来')
+    expect(screen.queryByRole('navigation')).toBeNull()
+  }
+})
+
+it('reuses the creation key after a failed save, reloads the list and signs out', async () => {
+  const keys: string[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/logout')) return ok(null)
+    if (path === '/api/v1/accounts') {
+      expect(JSON.parse(String(init.body))).toEqual({
+        provider: 'google',
+        displayName: item.displayName,
+        loginName: 'sample@example.test',
+      })
+      keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '')
+      if (keys.length === 1) return new Response('', { status: 503 })
+      return ok({ id: item.id, revision: 1 })
+    }
+    return list(keys.length === 2 ? [item] : [])
+  })
+  render(<App />)
+  await screen.findByText('还没有账号')
+  click('添加账号')
+  fill('账号类型', 'google')
+  fill('显示名称', item.displayName)
+  fill('登录名', 'sample@example.test')
+  click('保存账号')
+  await waitFor(() => expect(keys).toHaveLength(1))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: '保存账号' }).hasAttribute('disabled')).toBe(false),
+  )
+  click('保存账号')
+  await screen.findByText(item.displayName)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).toBe(keys[0])
+  click('退出登录')
+  await screen.findByText('欢迎回来')
+  expect(screen.queryByText(item.displayName)).toBeNull()
+})
+
+it('imports only owned legacy stars, retries failed imports and persists unstar through PATCH', async () => {
+  const key = 'accounts-lens.stars.owner'
+  localStorage.setItem(key, JSON.stringify(['one', 'unrelated']))
+  const writes: unknown[] = []
+  let starred = false
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (init.method === 'PATCH') {
+      expect(path).toBe('/api/v1/accounts/one')
+      const body = JSON.parse(String(init.body))
+      writes.push(body)
+      if (writes.length === 1) return new Response('', { status: 503 })
+      starred = body.isStarred
+      return ok({ id: 'one', revision: body.expectedRevision + 1 })
+    }
+    return list([{ ...item, isStarred: starred, revision: starred ? 2 : 1 }])
+  })
+  render(<App />)
+  await screen.findByText('旧星标未全部同步')
+  expect(localStorage.getItem(key)).toContain('one')
+  click('重试')
+  const button = screen.getByRole('button', { name: '工作邮箱 星标' })
+  await waitFor(() => expect(button.getAttribute('aria-pressed')).toBe('true'))
+  expect(localStorage.getItem(key)).toBeNull()
+  fireEvent.click(button)
+  await waitFor(() => expect(button.getAttribute('aria-pressed')).toBe('false'))
+  expect(writes).toEqual([
+    { expectedRevision: 1, isStarred: true },
+    { expectedRevision: 1, isStarred: true },
+    { expectedRevision: 2, isStarred: false },
+  ])
+})
+
+it('confirms credential removal, omits unchanged values and never retries a stale revision', async () => {
+  const account = { ...item, revision: 7, hasPassword: true, createdAt: item.updatedAt }
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (init.method === 'PATCH') {
+      writes.push(JSON.parse(String(init.body)))
+      return Response.json(
+        { succeed: false, code: 'CONCURRENCY_CONFLICT', message: '冲突' },
+        { status: 409 },
+      )
+    }
+    if (path.includes('/history')) return ok({ items: [], totalCount: 0, pageSize: 8 })
+    if (path.endsWith('/one')) return ok(account)
+    return list([account])
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByText(item.displayName))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑账号' }))
+  fill('显示名称', '修改名称')
+  fireEvent.click(screen.getByText('移除'))
+  click('保存账号')
+  await screen.findByText('确认修改凭据？')
+  expect(writes).toEqual([])
+  click('确认修改')
+  await screen.findByText('放弃草稿并刷新')
+  expect(writes).toEqual([
+    { expectedRevision: 7, displayName: '修改名称', password: { value: null } },
+  ])
+})
+
+it('protects the current removal marker, unlocks one old version and confirms purge', async () => {
+  const old = {
+    id: 'old',
+    kind: 'password',
+    change: 'added',
+    revision: 1,
+    isCurrent: false,
+    changedAt: item.updatedAt,
+  }
+  const current = { ...old, id: 'latest', change: 'removed', revision: 2, isCurrent: true }
+  let unlocked = false,
+    deleted = false,
+    reads = 0
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/unlock')) {
+      unlocked = true
+      return ok({})
+    }
+    if (path.endsWith('/old/reveal')) {
+      reads++
+      return unlocked
+        ? ok({ kind: 'password', value: 'fixture-only' })
+        : Response.json(
+            { succeed: false, code: 'VAULT_LOCKED', message: '请验证' },
+            { status: 403 },
+          )
+    }
+    if (init.method === 'DELETE') {
+      expect(path).toBe('/api/v1/accounts/one/history/old')
+      deleted = true
+      return ok({})
+    }
+    if (path.includes('/history')) {
+      const items = deleted || path.includes('currentOnly=true') ? [current] : [current, old]
+      return ok({ items, totalCount: items.length, pageSize: 8 })
+    }
+    if (path.endsWith('/one')) return ok({ ...item, createdAt: item.updatedAt })
+    return list([item])
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByText(item.displayName))
+  await screen.findByText('密码 · 第 2 版')
+  expect(screen.queryByText('查看明文')).toBeNull()
+  expect(screen.queryByText('清除')).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: '历史版本' }))
+  await screen.findByText('密码 · 第 1 版')
+  expect(reads).toBe(0)
+  click('查看密码 · 第 1 版')
+  await screen.findByLabelText('本站登录密码')
+  fill('本站登录密码', 'test')
+  click('验证并查看')
+  await screen.findByText('fixture-only')
+  expect(reads).toBe(2)
+  click('立即隐藏')
+  expect(screen.queryByText('fixture-only')).toBeNull()
+  click('清除密码 · 第 1 版')
+  expect(deleted).toBe(false)
+  click('确认清除')
+  await waitFor(() => expect(screen.queryByText('密码 · 第 1 版')).toBeNull())
+  expect(deleted).toBe(true)
+})

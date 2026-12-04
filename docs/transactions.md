@@ -1,9 +1,9 @@
 # Database transactions
 
 `ITransactionExecutor` groups multiple saves and repository operations into one
-PostgreSQL transaction. `AddPersistence` registers it as Scoped. A single
-`SaveChangesAsync` already has EF Core's implicit transaction and does not need the
-executor.
+PostgreSQL transaction. `AddPersistence` registers it as Scoped. Repositories can stage changes on one shared context
+and save once under EF Core’s implicit transaction. Use the executor for multiple
+saves or immediate SQL writes. Avoid independently saving CRUD helpers in composed operations.
 
 ## Usage
 
@@ -61,9 +61,8 @@ public sealed class UserCreationWork(IRepository<UserEntity, Guid> users, IEvent
 
 The explicit repository save flushes SQL but does not commit the outer transaction.
 The executor saves the remaining audit entry and commits both writes together.
-An exception or cancellation rolls back both. `TransactionExecutorTests` exercises
-this pattern with real PostgreSQL and existing repositories/EventService; the
-example is illustrative, not a new user-management endpoint.
+Failures before commit roll back both writes. See `TransactionExecutorTests`
+for PostgreSQL examples.
 
 For operations without a return value, use `ExecuteAsync<TService>`. To choose
 isolation, pass `isolationLevel: IsolationLevel.Serializable` from `System.Data`.
@@ -71,31 +70,10 @@ Supported levels are `ReadCommitted` (default), `RepeatableRead` and `Serializab
 
 ## Retry and scope rules
 
-- Pre-commit transient failures replay the complete callback using the configured
-  EF/Npgsql execution strategy (`Database:MaxRetryCount` and
-  `Database:MaxRetryDelaySeconds`). Each attempt gets fresh services, repositories
-  and a DbContext. A retry count of zero permits one attempt only.
-- Create request IDs and business identifiers before calling the executor. Build
-  mutable entities inside the callback. Capture immutable input; use only the
-  callback service's repositories for database work. Do not capture repositories,
-  DbContexts or mutable entities from the caller's scope.
-- The callback's service must be registered as Scoped. Return DTOs or scalar
-  values; its service/context lifetime ends before the executor returns.
-- Business/constraint exceptions and cancellation are not retried. Cleanup runs
-  even when the request token is canceled. Cleanup errors are logged without
-  exception messages and do not replace the original failure.
-- Once commit begins, a failure is propagated without replay. A lost acknowledgement
-  can mean the transaction was already committed: query by the stable business ID
-  before deciding how to recover. This abstraction does not guarantee exactly-once
-  execution or automatically recover an unknown commit outcome.
-- Nested executor calls, external execution strategies, ambient `TransactionScope`,
-  an existing or explicitly enlisted caller transaction and unsaved caller changes
-  are rejected, including when retries are disabled. Compose
-  multiple database services inside the same callback service instead.
-- Redis, HTTP calls, email and file writes are not participants in a PostgreSQL
-  transaction and must stay outside the retried callback. The current authentication
-  service uses Redis sessions and retains its existing behavior. Reliable external
-  delivery requires a separate design such as an Outbox.
+Standalone saves run once. Use the executor for retryable writes. In the example,
+the caller supplies a stable ID, and every attempt creates a fresh entity. Keep
+external effects outside the callback. If commit acknowledgement is lost, look
+up the business ID before deciding whether to retry.
 
 The approach follows EF Core's [transaction and execution-strategy guidance](https://learn.microsoft.com/en-us/ef/core/miscellaneous/connection-resiliency#execution-strategies-and-transactions).
-The acceptance criteria are maintained in `specs/backend/architecture.md`.
+The acceptance criteria are maintained in [the transaction spec](../specs/backend/transactions.md).

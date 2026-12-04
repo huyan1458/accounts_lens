@@ -44,7 +44,8 @@ internal sealed class UpdateVaultAccountValidator : AbstractValidator<UpdateVaul
         RuleFor(request => request.Totp!.Value!).SetValidator(new TotpCredentialValidator())
             .When(request => request.Totp?.Value is not null);
         RuleFor(request => request).Must(request => request.Provider is not null || request.DisplayName is not null ||
-            request.LoginName is not null || request.Password is not null || request.Totp is not null)
+            request.LoginName is not null || request.Password is not null || request.Totp is not null ||
+            request.IsStarred is not null)
             .OverridePropertyName("changes").WithMessage("请提交至少一项修改");
     }
 }

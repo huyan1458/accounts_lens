@@ -18,6 +18,31 @@ public sealed class InMemoryCacheRepository : ICacheRepository
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new();
 
+    public bool FailReservation { get; init; }
+
+    public Task<bool> TryAddAsync<T>(string key, T value, TimeSpan expiry)
+    {
+        if (FailReservation) throw new IOException("Simulated cache outage");
+        TryGetLive(key, out _);
+        return Task.FromResult(_entries.TryAdd(key, new Entry(JsonSerializer.Serialize(value, SerializerOptions), ExpireAt(expiry))));
+    }
+
+    public bool FailCompareExchange { get; init; }
+
+    public Task<bool> CompareExchangeAsync<T>(string key, T expected, T? replacement, TimeSpan expiry)
+        where T : class
+    {
+        if (FailCompareExchange) throw new IOException("Simulated cache outage");
+        if (!TryGetLive(key, out var entry) || entry.Value != JsonSerializer.Serialize(expected, SerializerOptions))
+        {
+            return Task.FromResult(false);
+        }
+
+        return Task.FromResult(replacement is null
+            ? _entries.TryRemove(new KeyValuePair<string, Entry>(key, entry))
+            : _entries.TryUpdate(key, new Entry(JsonSerializer.Serialize(replacement, SerializerOptions), ExpireAt(expiry)), entry));
+    }
+
     public Task<T?> GetAsync<T>(string key)
     {
         if (!TryGetLive(key, out var entry))

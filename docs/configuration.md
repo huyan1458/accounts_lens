@@ -97,21 +97,14 @@ intermediate proxies stop further processing. Do not enable
 `ASPNETCORE_FORWARDEDHEADERS_ENABLED`; use the explicit settings above.
 `Auth:TrustedOrigins` is independent and still needs deployed frontend origins.
 
-### Request validation and conflicts
+For request validation and error mapping, see the [API contract](../specs/backend/api-design.md).
 
-Implement request validators in the application assembly using FluentValidation,
-then add `.WithRequestValidation<YourRequest>()` to each endpoint that accepts it.
-Validators are scoped and run asynchronously with request cancellation. Use safe
-messages without input values (especially passwords or `{PropertyValue}`). Failure
-returns `400 / INVALID_REQUEST` with `details.errors` containing camelCase field
-paths and arrays of messages. Login has a validator included.
+### Idempotency upgrades
 
-The exception boundary preserves business `ApiException` responses and maps EF
-unique constraints, foreign keys and optimistic concurrency to `409` with
-`DATA_CONFLICT`, `REFERENCE_CONFLICT` and `CONCURRENCY_CONFLICT`. Unclassified errors
-remain `500 / INTERNAL_ERROR`. Client cancellation writes no response body and is
-marked `499` when headers have not started. Infrastructure exception details are
-never included in API responses.
+Drain in-flight writes before switching from the old two-key lock to single-record
+reservations. Avoid mixing the two implementations. Existing results retain their
+TTL. Requests with repeated query parameters may compare differently until earlier
+results expire. The vault keeps its existing database receipt format and query ordering. See the [API contract](../specs/backend/api-design.md#http-幂等请求边界).
 
 ## Integration tests
 

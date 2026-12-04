@@ -1,47 +1,23 @@
 # 路由、表单与国际化
 
-## 一、路由：React Router
+## 路由
 
-**使用规范**：
+- 使用 React Router 的 `createBrowserRouter` 和浏览器 History API。在组件外创建路由实例，由 `main.tsx` 使用 `react-router/dom` 的 `RouterProvider` 接入。
+- 在 `src/frontend/src/router.ts` 的 `RouteObject[]` 中添加页面，嵌套使用 `children`。受保护路由遵循[前端认证](auth.md)。
+- 验收时直接访问和刷新 `/` 均能渲染 `App` 并正常交互。未知地址与页面异常按[页面验收](ui-and-design.md#页面验收)检查恢复操作。
 
-- 使用 `createBrowserRouter`，通过浏览器 History API 管理 URL。
-- 路由集中在 `src/frontend/src/router.ts` 中，以 `RouteObject[]` 数组配置；嵌套路由使用 `children`。
-- 路由实例在 React 组件外创建，入口 `main.tsx` 通过 `react-router/dom` 的 `RouterProvider` 接入。
+## 表单
 
-**验收标准**：
+推荐 React Hook Form 与 Zod。提交请求遵循[状态与数据](state-and-data.md)。
 
-- 访问或刷新 `/` 时，正常渲染现有 `App` 页面，页面交互可用。
-- 新增页面路由通过修改路由数组完成，前端类型检查、生产构建和 lint 通过。
+| 时机 | 校验内容 |
+| --- | --- |
+| 输入变化 | 邮箱、URL、数字等格式 |
+| 失焦 | 名称冲突等业务规则 |
+| 提交 | 必填项、关联字段等完整性要求 |
 
-## 二、表单验证策略
+表单级错误在顶部警告框展示。字段错误在输入框下方用红色文本说明具体问题和修正方式，必要时给出示例。
 
-**验证时机**：
+## 国际化
 
-- 实时验证（onChange）：格式类（邮箱、URL、数字）
-- 失焦验证（onBlur）：业务规则类（用户名重复、名称冲突）
-- 提交时验证（onSubmit）：完整性验证（必填项、关联字段）
-
-**错误提示**：
-
-- 表单级错误：顶部警告框（如 "请修正以下错误"）
-- 字段级错误：输入框下方红色文本
-- 友好提示：不只说 "格式错误"，要说 "邮箱格式不正确，示例：user@example.com"
-
-**推荐库**：
-
-- React Hook Form（轻量、性能好）
-- Zod（类型安全的验证 schema）
-
-## 三、国际化（i18n）策略
-
-**当前阶段**：
-
-- 仅支持中文（简体中文）
-- 所有文案直接硬编码
-
-**未来扩展（预留）**：
-
-- 使用 i18next 或 react-intl
-- 文案抽取到独立的 locale 文件
-- 路由支持语言前缀（`/zh-CN/`, `/en/`）
-- 日期时间使用 `Intl.DateTimeFormat` 格式化
+当前仅支持简体中文，文案直接写在源码中。未来扩展时可选 i18next 或 react-intl，抽取独立语言文件，支持语言路由前缀并使用 `Intl.DateTimeFormat` 格式化时间。

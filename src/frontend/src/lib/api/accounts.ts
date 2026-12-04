@@ -1,0 +1,112 @@
+import { apiRequest } from '@/lib/api/request'
+import type { CredentialChange, CredentialKind, TotpAlgorithm } from '@/generated/enums.generated'
+
+export interface Account {
+  id: string
+  provider: string
+  displayName: string
+  maskedLoginName: string
+  isStarred: boolean
+  hasPassword: boolean
+  hasTotp: boolean
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+export interface NewAccount {
+  provider: string
+  displayName: string
+  loginName: string
+  password?: string
+  totp?: { secret: string; algorithm: TotpAlgorithm; digits: number; periodSeconds: number }
+}
+const path = '/api/v1/accounts'
+export async function listAccounts(signal: AbortSignal) {
+  const accounts = new Map<string, Account>()
+  for (let page = 1; ; page++) {
+    const result = await apiRequest<{ items: Account[]; hasNextPage: boolean }>(
+      path + '?page=' + page + '&pageSize=100',
+      { signal },
+    )
+    for (const item of result.items) accounts.set(item.id, item)
+    if (!result.hasNextPage) return [...accounts.values()]
+  }
+}
+export function getAccount(id: string, signal: AbortSignal) {
+  return apiRequest<Account>(path + '/' + encodeURIComponent(id), { signal })
+}
+export function createAccount(json: NewAccount, key: string) {
+  return apiRequest<{ id: string; revision: number }>(path, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': key },
+    json,
+  })
+}
+
+export interface AccountChanges {
+  expectedRevision: number
+  provider?: string
+  displayName?: string
+  loginName?: string
+  isStarred?: boolean
+  password?: { value: string | null }
+  totp?: { value: NonNullable<NewAccount['totp']> | null }
+}
+export interface Version {
+  id: string
+  kind: CredentialKind
+  change: CredentialChange
+  revision: number
+  changedAt: string
+  changedByUserId: string
+  isCurrent: boolean
+}
+export interface Credential {
+  kind: CredentialKind
+  value?: string
+  totp?: NewAccount['totp']
+}
+function accountPath(id: string) {
+  return path + '/' + encodeURIComponent(id)
+}
+export function updateAccount(id: string, json: AccountChanges, key: string) {
+  return apiRequest<{ id: string; revision: number }>(accountPath(id), {
+    method: 'PATCH',
+    json,
+    headers: { 'Idempotency-Key': key },
+  })
+}
+export function history(id: string, page: number, currentOnly: boolean, signal: AbortSignal) {
+  const params = new URLSearchParams({
+    page: String(page),
+    pageSize: '8',
+    currentOnly: String(currentOnly),
+  })
+  return apiRequest<{ items: Version[]; totalCount: number; pageSize: number }>(
+    accountPath(id) + '/history?' + params,
+    { signal },
+  )
+}
+export function unlock(password: string, signal: AbortSignal) {
+  return apiRequest(path + '/unlock', {
+    method: 'POST',
+    json: { password },
+    signal,
+    cache: 'no-store',
+    response: 'void',
+  })
+}
+export function reveal(id: string, version: string, signal: AbortSignal) {
+  return apiRequest<Credential>(
+    accountPath(id) + '/credentials/' + encodeURIComponent(version) + '/reveal',
+    { method: 'POST', signal, cache: 'no-store' },
+  )
+}
+export function purge(id: string, version: string, key: string, signal: AbortSignal) {
+  return apiRequest(accountPath(id) + '/history/' + encodeURIComponent(version), {
+    method: 'DELETE',
+    signal,
+    headers: { 'Idempotency-Key': key },
+    response: 'void',
+  })
+}

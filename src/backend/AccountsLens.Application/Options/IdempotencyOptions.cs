@@ -3,21 +3,20 @@ using System.ComponentModel.DataAnnotations;
 namespace AccountsLens.Application.Options;
 
 /// <summary>
-/// Idempotency-Key 幂等边界配置（specs/backend/architecture.md「HTTP 幂等请求边界」）。非法参数阻止启动。
+/// Idempotency-Key 幂等边界配置（specs/backend/api-design.md「HTTP 幂等请求边界」）。非法参数阻止启动。
 /// </summary>
 public sealed class IdempotencyOptions
 {
     public const string SectionName = "Idempotency";
 
     /// <summary>
-    /// 成功响应的可重放时长（小时）。默认 12 小时，与会话空闲超时一致，
-    /// 避免登录重放恢复已过期的会话 Cookie。
+    /// 成功响应的可重放时长（小时），默认 12 小时。
     /// </summary>
     [Range(1, 168)]
     public int StoredResponseTtlHours { get; init; } = 12;
 
     /// <summary>
-    /// 执行中标记（分布式锁）的兜底过期秒数，防止崩溃后键永久占用。
+    /// 执行占位的有效秒数，执行期间定期续期。
     /// </summary>
     [Range(5, 300)]
     public int InProgressLockSeconds { get; init; } = 60;

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppError } from '@/lib/api/app-error'
-import { apiRequest } from '@/lib/api/request'
+import { apiQuery, apiRequest } from '@/lib/api/request'
 import { QueryError } from '@/components/QueryError'
 import { AppProviders } from '@/providers/AppProviders'
 
@@ -13,7 +13,8 @@ afterEach(cleanup)
 
 function SaveButton({ local = false }: { local?: boolean }) {
   const mutation = useMutation({
-    mutationFn: () => apiRequest('/api/v1/users', { method: 'POST', json: { name: '张三' } }),
+    mutationFn: () =>
+      apiRequest('/api/v1/users', { method: 'POST', response: 'void', json: { name: '张三' } }),
     meta: { errorPresentation: local ? 'local' : 'global' },
   })
   return (
@@ -27,7 +28,7 @@ function SaveButton({ local = false }: { local?: boolean }) {
 function UserList() {
   const query = useQuery({
     queryKey: ['users'],
-    queryFn: ({ signal }) => apiRequest<{ name: string }[]>('/api/v1/users', { signal }),
+    queryFn: ({ signal }) => apiQuery<{ name: string }[]>('/api/v1/users', { signal }),
     meta: { errorPresentation: 'local' },
   })
   if (query.data !== undefined) return <p>{query.data[0].name}</p>

@@ -1,85 +1,45 @@
-# Repository Guidelines
+# Repository guide
 
-This file is the operating manual for working in this repo: structure, commands, workflow, and pointers to the specs. It is **not** a second source of conventions — behavior rules and acceptance criteria live only in `specs/` and are referenced here, never restated.
+Maintain only workflow, paths, commands and current tooling here. `CLAUDE.md` only imports this file.
 
-## Maintaining this file
+## Workflow
 
-- Add only operational facts: repo structure, build/run/verify commands, workflow rules, and the current state of tooling (e.g. available test runners).
-- Never copy normative content into this file — behavior rules, tech-stack choices, style rules, security policies, and acceptance criteria belong in `specs/`. Reference the relevant spec section instead.
-- Keep it short. Before adding a line, ask: is this "how to work here" (this file) or "how the code must behave" (a spec)?
-- `CLAUDE.md` only imports this file — do not duplicate content between the two.
-- Remove operational facts when they stop being true (e.g. update runner availability and commands when tooling changes).
+1. Start with the [spec index](specs/README.md). Read required and related topics before analysis or changes.
+2. Specs define behavior and acceptance. Report drift. If a request conflicts with a spec, pause and confirm the change with the user.
+3. Keep affected specs, acceptance criteria, code and tests in sync. Implementation-only changes need no spec edits.
+4. Follow [validation and delivery](specs/validation.md). Before submission, build both applications, lint the frontend and manually verify affected behavior. Report remaining gaps and review `git status --short`, including untracked files.
 
-## Authoritative sources
+Run validation locally. The root Dockerfile packages the React build with the API. See [deployment](README.md#docker-单镜像部署).
 
-- `specs/README.md` — spec index. Specs (in Chinese) are split by topic under `specs/backend/` and `specs/frontend/`; the index's "何时阅读" column tells you which files a task needs — read only those, not everything.
-- Specs describe target-state behavior; some requirements and tooling remain unimplemented. Use the commands and tooling notes below to distinguish current capabilities from target requirements.
+## Backend · repository root
 
-## Project Structure & Module Organization
+- Use the SDK selected by `global.json`. The API starts in `src/backend/AccountsLens.Application/Program.cs`. Tests live in `src/backend/AccountsLens.Application.Tests/` (xUnit, TestHost, EF InMemory and integration tests).
+- Follow the [local setup](README.md#快速开始) for credentials. `docker compose up -d postgres redis` starts only the dependencies.
+- Run `dotnet restore src/backend/AccountsLens.slnx`, `dotnet build src/backend/AccountsLens.slnx` or `dotnet test src/backend/AccountsLens.slnx`. For one class, append `--filter FullyQualifiedName~AuthFlowTests` to `dotnet test`.
+- `dotnet run --project src/backend/AccountsLens.Application --launch-profile http` serves the API at `http://localhost:5142` and Development OpenAPI at `/openapi/v1.json`.
+- Use isolated services. `ACCOUNTS_LENS_TEST_POSTGRES` needs PostgreSQL 17+ with temporary database create/drop permissions. Missing PostgreSQL or `ACCOUNTS_LENS_TEST_REDIS` settings skip the respective `PostgresFact` or `RedisFact` tests. Process tests default to Redis at `localhost:6379`.
+- After a Debug build, `pwsh -File scripts/verify-recovery.ps1` checks outage and recovery using its own temporary Docker containers.
 
-- `src/backend/AccountsLens.slnx` — .NET 10 ASP.NET Core solution (SLNX format, not .sln). In `AccountsLens.Application/`, `Program.cs` is the startup entry, `Persistence/AccountsLensDbContext.cs` is the EF Core context (PostgreSQL via Npgsql), and `Options/` holds bound configuration classes. See [backend architecture](specs/backend/architecture.md#三架构分层) for layer responsibilities.
-- `src/frontend/` — React 19 + TypeScript + Vite 8 app (pnpm). Source and styles in `src/`, generated contracts in `src/generated/`, static files in `public/`.
-- `specs/` — single source of truth for behavior and acceptance criteria.
+## Frontend · src/frontend/
 
-## Build, Test, and Development Commands
+Use the Node version in the root `.node-version` and the pnpm version in `package.json`. Sources are in `src/`, generated contracts in `src/generated/`.
 
-Backend (from repo root):
+| Task | Commands |
+| --- | --- |
+| Install and run | `pnpm install --frozen-lockfile`, `pnpm dev`, `pnpm preview` |
+| Check and build | `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm build` |
+| Selected files | `pnpm exec eslint src/App.tsx`, `pnpm exec prettier --check src/App.css` |
+| Format | `pnpm format` |
+| Test | `pnpm test`, `pnpm test:watch`, `pnpm test:coverage`, `pnpm test src/lib/api/request.test.ts` |
+| Contracts (.NET 10 SDK required) | `pnpm contracts:generate`, `pnpm contracts:check` |
 
-- `docker compose up -d postgres redis` — start local PostgreSQL and Redis dependencies.
-- `dotnet restore src/backend/AccountsLens.slnx` — restore NuGet packages.
-- `dotnet build src/backend/AccountsLens.slnx` — compile the solution.
-- `dotnet test src/backend/AccountsLens.slnx` — run the xUnit suite, including PostgreSQL integration tests when configured.
-- `dotnet test src/backend/AccountsLens.slnx --filter FullyQualifiedName~AuthFlowTests` — run one affected test class; replace the class name as needed.
-- `dotnet run --project src/backend/AccountsLens.Application --launch-profile http` — dev API at `http://localhost:5142`; OpenAPI at `/openapi/v1.json`.
+Vitest component tests opt into jsdom. Playwright/E2E is not configured.
 
-Frontend (from `src/frontend/`):
+## Template · repository root
 
-- `pnpm install --frozen-lockfile` — install dependencies from the committed lockfile.
-- `pnpm dev` — Vite dev server with HMR.
-- `pnpm typecheck` — TypeScript project checks.
-- `pnpm test` / `pnpm test:watch` — run the Vitest suite once / in watch mode.
-- `pnpm test src/lib/api/request.test.ts` — run one affected test file; replace the path as needed.
-- `pnpm build` — typecheck (`tsc -b`) and production build.
-- `pnpm lint` — ESLint (React Hooks and Refresh rules).
-- `pnpm format` / `pnpm format:check` — format or verify frontend source and configuration files with Prettier.
-- `pnpm contracts:generate` / `pnpm contracts:check` — generate or verify frontend enum contracts from `AccountsLens.Contracts`.
-- `pnpm preview` — serve the production build locally.
+- Rename a clean upstream template copy with `pwsh -File scripts/setup-template.ps1 -Name "Your Project" -Slug your-project`.
+- Test renaming with `pwsh -File scripts/tests/setup-template.Tests.ps1`.
 
-## Conventions
+## Contribution
 
-All coding conventions are spec-defined — read them there, do not maintain copies here:
-
-- Backend common conventions: `specs/backend/architecture.md`; other backend topics are selected through `specs/README.md`.
-- Frontend common conventions: `specs/frontend/overview.md`; other frontend topics are selected through `specs/README.md`.
-- Follow the index's common required files and conditional related-reading links, including cross-stack contract dependencies.
-
-## Testing Guidelines
-
-- Backend tests live in `src/backend/AccountsLens.Application.Tests/` and use xUnit with ASP.NET Core TestHost and EF Core InMemory.
-- PostgreSQL integration tests use `ACCOUNTS_LENS_TEST_POSTGRES`, pointing to an isolated PostgreSQL 17+ server with permission to create and drop temporary databases. Tests marked `PostgresFact` are skipped when it is unset.
-- Process integration tests use `ACCOUNTS_LENS_TEST_REDIS` (defaults to localhost:6379). Use isolated PostgreSQL and Redis instances for integration tests.
-- `./scripts/tests/setup-template.Tests.ps1` checks project renaming in a temporary fixture. Contract generation/check needs the .NET 10 SDK; frontend builds do not.
-- Frontend tests use Vitest and React Testing Library; component tests opt into jsdom. Verification scope and coverage targets are defined in `specs/frontend/testing.md`; coverage thresholds are not configured in the current runners.
-- Playwright/E2E is not installed or configured yet. Check `package.json` before running spec-planned commands; update this file when additional tooling is added.
-- Before submitting changes, run both builds and frontend lint, then manually verify affected behavior. For behavior changes, also run affected existing tests; use `specs/frontend/testing.md` to select frontend verification scope. Report skipped or unavailable checks.
-
-## Commit & Pull Request Guidelines
-
-Existing commits use concise English imperative subjects (e.g. `Initialize .NET API and React frontend`); no Conventional Commits prefix is established. Keep commits focused. Pull requests should explain the change, link relevant issues or specs, list validation performed, and include screenshots for UI changes.
-
-## Security & Configuration
-
-Credential and sensitive-data rules are spec-defined — connection-string keys and password policy in `specs/backend/infrastructure.md`, log masking in `specs/backend/logging-security.md`. Operationally: never commit generated `bin/`, `obj/`, `node_modules/`, or `dist/` artifacts.
-
-## Mandatory spec workflow
-
-Before analyzing requirements, forming plans, modifying code, or writing tests:
-
-1. Read `specs/README.md` first.
-2. Per its index, read every spec relevant to the task.
-3. If the task spans multiple modules, read all their specs.
-4. `specs/` is the factual source for implementation behavior and acceptance criteria.
-5. If a user request conflicts with a spec, stop and surface the conflict for confirmation — never silently deviate.
-6. After implementing, verify code and tests against the relevant specs' acceptance criteria.
-7. If the implementation changes behavior, contracts, or acceptance criteria described in a spec, update the corresponding spec file (including its acceptance criteria) in the same change. Implementation details that do not change agreed behavior require no spec update.
-8. If you find existing code already diverging from a spec, surface the drift proactively — never let specs silently fall behind the code.
+Keep commits focused with concise English imperative subjects. Exclude `bin/`, `obj/`, `node_modules/` and `dist/`. Pull requests describe the change, link relevant issues or specs, report validation and include screenshots for UI changes.

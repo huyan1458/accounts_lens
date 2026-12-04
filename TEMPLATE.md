@@ -1,7 +1,6 @@
 # Template boundaries
 
-This repository is a platform starter. Keep platform capabilities together and
-add product-specific behavior under a new feature folder.
+Accounts Lens extends the platform starter with the [account vault](specs/features/vault.md).
 
 ## Keep by default
 
@@ -15,16 +14,13 @@ add product-specific behavior under a new feature folder.
 
 ## Add business features
 
-Create a feature folder with its endpoint mapping, application service, domain
-types, persistence configuration, contracts, and behavior tests. Register the
-feature from the application startup extensions and add a dedicated spec under
-`specs/features/` when its behavior becomes part of the product contract.
+Follow the [backend architecture](specs/backend/architecture.md) for directory
+placement, dependencies, and transaction boundaries. Register services and
+routes through the startup extensions. Document business behavior under
+`specs/features/` and register the spec in [the index](specs/README.md).
 
-## Clean-copy checklist
+## Template updates
 
-- Run `scripts/setup-template.ps1 -Name "Your Project" -Slug your-project`.
-- Replace the placeholder database and Redis credentials through User Secrets or deployment secrets.
-- Delete any unused platform module and regenerate the initial EF migration.
-- Replace the welcome page with product branding and add a favicon if needed.
-- Run both backend and frontend verification commands from the README.
-- Confirm the template identity is gone from application namespaces, cookie/Redis/log prefixes and configuration. MSBuild `Project` elements and `--project` options must stay intact.
+Use the upstream revision in [README.md](README.md) as the comparison base.
+Apply the initialization script only to clean upstream copies. Merge changes
+against the existing project and follow the [validation rules](specs/validation.md).

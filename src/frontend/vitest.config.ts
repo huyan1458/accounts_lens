@@ -11,6 +11,12 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/generated/**', '**/*.test.*', '**/*.spec.*', '**/*.d.ts', '**/__tests__/**'],
+      reporter: ['text', 'json-summary'],
+    },
     restoreMocks: true,
     unstubGlobals: true,
   },

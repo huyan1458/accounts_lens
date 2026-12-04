@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ErrorCode } from '@/generated/error-codes.generated'
 import { AppError, getErrorMessage } from '@/lib/api/app-error'
-import { apiRequest } from '@/lib/api/request'
+import { createQueryClient } from '@/lib/query/client'
+import { apiQuery, apiRequest } from '@/lib/api/request'
 
 function respond(body: unknown, status = 200) {
   vi.stubGlobal(
@@ -38,7 +40,7 @@ describe('apiRequest', () => {
     expect(new Headers(received?.headers).get('X-Example')).toBe('yes')
   })
 
-  it('preserves business code, status, trace and details', async () => {
+  it('preserves unknown business codes, status, trace and details', async () => {
     respond(
       {
         succeed: false,
@@ -61,6 +63,22 @@ describe('apiRequest', () => {
     })
   })
 
+  it.each([400, 408, 429, 503])(
+    'keeps new codes and selects the public message by HTTP status %i',
+    async (status) => {
+      respond({ succeed: false, code: 'FUTURE_CODE', message: '业务提示', traceId: 't' }, status)
+      const error = await apiRequest('/api/value').catch((cause: unknown) => cause)
+      expect(error).toMatchObject({
+        code: 'FUTURE_CODE',
+        status,
+        traceId: 't',
+        kind: status === 400 ? 'business' : 'http',
+      })
+      if (status === 400) expect(getErrorMessage(error)).toBe('业务提示')
+      else expect(getErrorMessage(error)).not.toContain('业务提示')
+    },
+  )
+
   it('rejects a failure envelope even when HTTP incorrectly says success', async () => {
     respond({ succeed: false, code: 'INVALID_NAME', message: '名称不合法', traceId: 't' })
     await expect(apiRequest('/api/v1/users')).rejects.toMatchObject({
@@ -82,7 +100,7 @@ describe('apiRequest', () => {
     respond(
       {
         succeed: false,
-        code: 'INTERNAL_ERROR',
+        code: ErrorCode.InternalError,
         message: 'secret database details',
         traceId: 'trace-1',
       },
@@ -92,7 +110,7 @@ describe('apiRequest', () => {
     expect(error).toMatchObject({
       kind: 'http',
       status: 500,
-      code: 'INTERNAL_ERROR',
+      code: ErrorCode.InternalError,
       traceId: 'trace-1',
     })
     expect(getErrorMessage(error)).not.toContain('secret')
@@ -188,17 +206,26 @@ describe('apiRequest', () => {
 
   it('accepts an empty 204 response', async () => {
     vi.stubGlobal('fetch', async () => new Response(null, { status: 204 }))
-    await expect(apiRequest<void>('/api/v1/users/7', { method: 'DELETE' })).resolves.toBeUndefined()
+    await expect(
+      apiRequest('/api/v1/users/7', { method: 'DELETE', response: 'void' }),
+    ).resolves.toBeUndefined()
   })
 
   it('accepts omitted null data in a valid success envelope', async () => {
     respond({ succeed: true, traceId: 't' })
-    await expect(apiRequest<void>('/api/v1/users/7')).resolves.toBeUndefined()
+    await expect(
+      apiRequest<{ id: number }>('/api/v1/users/7', { response: 'optional' }),
+    ).resolves.toBeUndefined()
   })
 
   it('marks a public login failure without treating it as session expiration', async () => {
     respond(
-      { succeed: false, code: 'INVALID_CREDENTIALS', message: '账号或密码不正确', traceId: 't' },
+      {
+        succeed: false,
+        code: ErrorCode.InvalidCredentials,
+        message: '账号或密码不正确',
+        traceId: 't',
+      },
       401,
     )
     await expect(apiRequest('/api/v1/auth/login', { auth: 'public' })).rejects.toMatchObject({
@@ -322,5 +349,50 @@ describe('apiRequest', () => {
 
   it('hides unrecognized exception messages from users', () => {
     expect(getErrorMessage(new Error('internal implementation details'))).not.toContain('internal')
+  })
+})
+
+describe('query response contracts', () => {
+  it.each([200, 204])(
+    'caches allowed empty %i results and rejects missing required data',
+    async (status) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          status === 204 ? new Response(null, { status }) : Response.json({ succeed: true }),
+        ),
+      )
+      const notifyError = vi.fn()
+      const client = createQueryClient({ notifyError })
+      try {
+        for (const mode of ['optional', 'void'] as const) {
+          await client.fetchQuery({
+            queryKey: [mode],
+            queryFn: () =>
+              mode === 'optional'
+                ? apiQuery<number>('/api/value', { response: mode })
+                : apiQuery('/api/value', { response: mode }),
+          })
+          expect(client.getQueryData([mode])).toBeNull()
+        }
+        expect(notifyError).not.toHaveBeenCalled()
+        await expect(
+          client.fetchQuery({
+            queryKey: ['required'],
+            queryFn: () => apiQuery<number>('/api/value'),
+          }),
+        ).rejects.toMatchObject({ kind: 'protocol', status })
+        expect(client.getQueryData(['required'])).toBeUndefined()
+        expect(notifyError).toHaveBeenCalledTimes(1)
+      } finally {
+        client.clear()
+      }
+    },
+  )
+
+  it.each([0, false, ''])('preserves %j and discards data only in void mode', async (data) => {
+    respond({ succeed: true, data })
+    await expect(apiQuery('/api/value', { response: 'optional' })).resolves.toBe(data)
+    await expect(apiRequest('/api/value', { response: 'void' })).resolves.toBeUndefined()
   })
 })

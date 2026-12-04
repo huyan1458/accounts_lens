@@ -9,6 +9,7 @@ internal sealed class VaultAccount
     public string Provider { get; set; } = null!;
     public string DisplayName { get; set; } = null!;
     public string MaskedLoginName { get; set; } = null!;
+    public bool IsStarred { get; set; }
     public bool HasPassword { get; set; }
     public bool HasTotp { get; set; }
     public long Revision { get; set; }

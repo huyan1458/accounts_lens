@@ -21,6 +21,39 @@ public class VaultFlowTests
     private const string LoginName = "private-identity@example.test";
 
     [PostgresFact]
+    public async Task StarsPersistAcrossSessionsAndRespectOwnershipAndRevisionWithoutAddingVersions()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (settings, _) = Settings();
+        await using var app = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
+        await app.WaitUntilListeningAsync();
+        await AddUserAsync(database, "owner@example.test");
+        await AddUserAsync(database, "other@example.test");
+        var owner = await LoginAsync(app, "owner@example.test");
+        var other = await LoginAsync(app, "other@example.test");
+        var created = await SendAsync(app, owner, HttpMethod.Post, "/api/v1/accounts", HttpStatusCode.Created,
+            new { provider = "github", displayName = "Work", loginName = LoginName });
+        var path = $"/api/v1/accounts/{created.GetProperty("id").GetGuid()}";
+        Assert.False((await SendAsync(app, owner, HttpMethod.Get, path, HttpStatusCode.OK))
+            .GetProperty("isStarred").GetBoolean());
+        var star = new { expectedRevision = 1, isStarred = true };
+        await AssertErrorAsync(app, other, HttpMethod.Patch, path, HttpStatusCode.NotFound,
+            "VAULT_ACCOUNT_NOT_FOUND", star);
+        await SendAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.OK, star, "star");
+        await SendAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.OK, star, "star");
+        await AssertErrorAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.Conflict,
+            "CONCURRENCY_CONFLICT", star);
+        var second = await LoginAsync(app, "owner@example.test");
+        var list = await SendAsync(app, second, HttpMethod.Get, "/api/v1/accounts", HttpStatusCode.OK);
+        Assert.True(list.GetProperty("items")[0].GetProperty("isStarred").GetBoolean());
+        Assert.Single(await HistoryAsync(app, owner, path));
+        await SendAsync(app, second, HttpMethod.Patch, path, HttpStatusCode.OK,
+            new { expectedRevision = 2, isStarred = false });
+        Assert.False((await SendAsync(app, owner, HttpMethod.Get, path, HttpStatusCode.OK))
+            .GetProperty("isStarred").GetBoolean());
+    }
+
+    [PostgresFact]
     public async Task CredentialsAreVersionedEncryptedAndVisibleOnlyInTheUnlockedOwnerSession()
     {
         await using var database = await TestDatabase.CreateAsync();
@@ -96,6 +129,14 @@ public class VaultFlowTests
         await AssertErrorAsync(app, owner, HttpMethod.Post, account + "/totp/code",
             HttpStatusCode.NotFound, "VAULT_CREDENTIAL_NOT_FOUND");
         var removed = (await HistoryAsync(app, owner, account)).Single(item => item.GetProperty("revision").GetInt64() == 4);
+        Assert.True(removed.GetProperty("isCurrent").GetBoolean());
+        var current = await SendAsync(app, owner, HttpMethod.Get, account + "/history?currentOnly=true",
+            HttpStatusCode.OK);
+        Assert.Equal(3, current.GetProperty("totalCount").GetInt32());
+        Assert.All(current.GetProperty("items").EnumerateArray(), item =>
+            Assert.True(item.GetProperty("isCurrent").GetBoolean()));
+        Assert.False(history.Single(item => HasKind(item, "password") && item.GetProperty("revision").GetInt64() == 1)
+            .GetProperty("isCurrent").GetBoolean());
         await AssertErrorAsync(app, owner, HttpMethod.Delete, PurgePath(account, removed),
             HttpStatusCode.Conflict, "VAULT_CREDENTIAL_IN_USE");
 
@@ -275,9 +316,9 @@ public class VaultFlowTests
 
         const string json = """{"provider":"github","displayName":"Fixture","loginName":"external","password":"test"}""";
         const string reordered = """{"password":"test","loginName":"external","displayName":"Fixture","provider":"github"}""";
-        var id = (await SubmitAsync(json.PadRight(limit), false, "boundary", HttpStatusCode.Created))
+        var id = (await SubmitAsync(json.PadRight(limit), false, "boundary", HttpStatusCode.Created, "?tag=a&tag=b"))
             .GetProperty("data").GetProperty("id").GetGuid();
-        var replay = await SubmitAsync(reordered, true, "boundary", HttpStatusCode.Created);
+        var replay = await SubmitAsync(reordered, true, "boundary", HttpStatusCode.Created, "?tag=b&tag=a");
         Assert.Equal(id, replay.GetProperty("data").GetProperty("id").GetGuid());
 
         foreach (var chunked in new[] { false, true })
@@ -291,9 +332,10 @@ public class VaultFlowTests
         await SubmitAsync(json, true, "oversized", HttpStatusCode.Created);
         Assert.Equal(2L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_accounts"));
 
-        async Task<JsonElement> SubmitAsync(string body, bool chunked, string key, HttpStatusCode expected)
+        async Task<JsonElement> SubmitAsync(string body, bool chunked, string key, HttpStatusCode expected,
+            string query = "")
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/accounts");
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/accounts" + query);
             request.Headers.Add("Cookie", owner);
             request.Headers.Add("Origin", app.Client.BaseAddress!.GetLeftPart(UriPartial.Authority));
             request.Headers.Add("Idempotency-Key", key);
