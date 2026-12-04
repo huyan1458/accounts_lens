@@ -885,6 +885,7 @@ public class VaultFlowTests
     private static void AssertTotpCode(JsonElement result, string secret, HashAlgorithmName algorithm,
         int digits, int period)
     {
+        Assert.Equal(period, result.GetProperty("periodSeconds").GetInt32());
         var expires = result.GetProperty("expiresAt").GetDateTimeOffset();
         Assert.Equal(0, expires.ToUnixTimeSeconds() % period);
         Assert.InRange(expires, DateTimeOffset.UtcNow.AddSeconds(-2), DateTimeOffset.UtcNow.AddSeconds(period + 2));

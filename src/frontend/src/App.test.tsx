@@ -569,6 +569,7 @@ it('unlocks a saved TOTP in account details, copies leading zeroes and refreshes
         )
       }
       return ok({
+        periodSeconds: 60,
         code: requests === 2 ? '001234' : '00234567',
         expiresAt: new Date(Date.now() + (requests === 2 ? 1500 : 30_000)).toISOString(),
       })
@@ -586,12 +587,17 @@ it('unlocks a saved TOTP in account details, copies leading zeroes and refreshes
   fill('本站登录密码', 'site-password')
   click('验证并生成')
   await screen.findByText('001234')
-  expect(screen.getByText(/剩余 \d+ 秒/)).toBeTruthy()
+  expect(
+    screen.getByRole('progressbar', { name: '验证码剩余时间' }).getAttribute('aria-valuetext'),
+  ).toMatch(/剩余 [12] 秒/)
   click('复制验证码')
   expect(writeText).toHaveBeenCalledWith('001234')
+  await screen.findByRole('button', { name: '已复制验证码' })
 
   await screen.findByText('00234567', {}, { timeout: 4000 })
   expect(screen.queryByText('001234')).toBeNull()
+  expect(screen.getByRole('button', { name: '复制验证码' })).toBeTruthy()
+  expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50')
   expect(requests).toBe(3)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   fireEvent(document, new Event('visibilitychange'))
@@ -807,7 +813,11 @@ it('resumes the pending TOTP request after a separate passkey unlock', async () 
     }
     if (path.endsWith('/totp/code'))
       return unlocked
-        ? ok({ code: '001234', expiresAt: new Date(Date.now() + 30000).toISOString() })
+        ? ok({
+            code: '001234',
+            periodSeconds: 30,
+            expiresAt: new Date(Date.now() + 30000).toISOString(),
+          })
         : Response.json(
             { succeed: false, code: 'VAULT_LOCKED', message: '请验证' },
             { status: 403 },
@@ -820,4 +830,43 @@ it('resumes the pending TOTP request after a separate passkey unlock', async () 
   fireEvent.click(await screen.findByRole('button', { name: '使用通行密钥解锁' }))
   await screen.findByText('001234')
   expect(get).toHaveBeenCalledTimes(1)
+})
+
+it('accepts a grouped setup key after a failed image paste and submits standard defaults', async () => {
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path === '/api/v1/accounts') {
+      writes.push(JSON.parse(String(init.body)))
+      return ok({ id: item.id, revision: 1 })
+    }
+    return list([])
+  })
+  renderApp()
+  await screen.findByText('还没有账号')
+  click('添加账号')
+  fill('账号类型', 'google')
+  fill('显示名称', item.displayName)
+  fill('登录名', 'sample@example.test')
+  fireEvent.click(screen.getByRole('switch', { name: '配置双重验证' }))
+  for (const label of ['算法', '位数', '周期（秒）'])
+    expect(screen.queryByLabelText(label)).toBeNull()
+  const input = screen.getByLabelText('2FA 设置密钥')
+  fireEvent.paste(input, {
+    clipboardData: { files: [new File([], 'bad.png', { type: 'image/png' })] },
+  })
+  await screen.findByText(/未识别到支持的验证器二维码/)
+  fill('2FA 设置密钥', '123456')
+  click('保存账号')
+  await screen.findByText(/请输入完整的 Base32/)
+  expect(writes).toHaveLength(0)
+  fill('2FA 设置密钥', 'aaaa aaaa '.repeat(4))
+  click('保存账号')
+  await waitFor(() =>
+    expect(writes).toEqual([
+      expect.objectContaining({
+        totp: { secret: 'a'.repeat(32), algorithm: 'sha1', digits: 6, periodSeconds: 30 },
+      }),
+    ]),
+  )
 })

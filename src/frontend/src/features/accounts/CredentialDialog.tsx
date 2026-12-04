@@ -47,7 +47,11 @@ export function CredentialDialog({
       : undefined
   const [locked, setLocked] = useState(false)
   const [value, setValue] = useState<Credential | null>(null)
-  const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null)
+  const [code, setCode] = useState<{
+    code: string
+    expiresAt: number
+    periodSeconds: number
+  } | null>(null)
   const [form] = Form.useForm<{ password: string }>()
   const key = useRef<string | null>(null)
   const active = useRef<AbortController | null>(null)
@@ -74,6 +78,9 @@ export function CredentialDialog({
           if (
             typeof result?.code !== 'string' ||
             !/^(?:\d{6}|\d{8})$/.test(result.code) ||
+            !Number.isInteger(result.periodSeconds) ||
+            result.periodSeconds < 15 ||
+            result.periodSeconds > 120 ||
             !Number.isFinite(expiresAt)
           ) {
             throw new AppError('protocol', '验证码响应格式异常，请重试')
@@ -81,7 +88,7 @@ export function CredentialDialog({
           if (expiresAt <= Date.now()) {
             throw new AppError('protocol', '收到的验证码已过期，请重试并检查设备时间')
           }
-          setCode({ code: result.code, expiresAt })
+          setCode({ code: result.code, expiresAt, periodSeconds: result.periodSeconds })
         } else if (type === 'purge') {
           key.current ??= crypto.randomUUID()
           await purge(id, action.version.id, key.current, signal)
@@ -144,6 +151,7 @@ export function CredentialDialog({
             action.version.revision +
             ' 版'
       }
+      width={generating ? 380 : undefined}
       footer={null}
       onCancel={close}
     >
@@ -182,7 +190,7 @@ export function CredentialDialog({
           确认清除
         </Button>
       ) : code ? (
-        <TotpCode code={code.code} expiresAt={code.expiresAt} refresh={refresh} />
+        <TotpCode key={code.expiresAt} {...code} refresh={refresh} />
       ) : value ? (
         <div>
           <Divider>{sshLabel ?? '明文'}</Divider>

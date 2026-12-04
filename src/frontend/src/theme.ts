@@ -20,6 +20,7 @@ export const palette = {
   accentInk: '#04130a',
   accentSoft: '#132a1d',
   warn: '#e5b84b',
+  countdownWarning: '#ff9b52',
   error: '#ff7b72',
   info: '#79c0ff',
 } as const

@@ -24,7 +24,8 @@ internal static class VaultTotp
         try
         {
             var code = TotpCode.Compute(key, step, credential.Algorithm, credential.Digits);
-            return new VaultTotpCode(code, DateTimeOffset.FromUnixTimeSeconds((step + 1) * credential.PeriodSeconds));
+            var expiresAt = DateTimeOffset.FromUnixTimeSeconds((step + 1) * credential.PeriodSeconds);
+            return new VaultTotpCode(code, expiresAt, credential.PeriodSeconds);
         }
         finally
         {

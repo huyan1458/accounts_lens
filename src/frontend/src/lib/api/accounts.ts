@@ -134,11 +134,14 @@ export function getSshPublicKey(id: string, version: string, signal: AbortSignal
   )
 }
 export function getTotpCode(id: string, signal: AbortSignal) {
-  return apiRequest<{ code: string; expiresAt: string }>(accountPath(id) + '/totp/code', {
-    method: 'POST',
-    signal,
-    cache: 'no-store',
-  })
+  return apiRequest<{ code: string; expiresAt: string; periodSeconds: number }>(
+    accountPath(id) + '/totp/code',
+    {
+      method: 'POST',
+      signal,
+      cache: 'no-store',
+    },
+  )
 }
 export function purge(id: string, version: string, key: string, signal: AbortSignal) {
   return apiRequest(accountPath(id) + '/history/' + encodeURIComponent(version), {

@@ -1,18 +1,33 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { App, Button, Spin } from 'antd'
+import { App, Button, Progress, Spin } from 'antd'
+import { Icon } from '@/components/Brand'
+import { palette } from '@/theme'
 
 export function TotpCode({
   code,
   expiresAt,
+  periodSeconds,
   refresh,
 }: {
   code: string
   expiresAt: number
+  periodSeconds: number
   refresh: () => void
 }) {
   const { message } = App.useApp()
-  const display = useRef<HTMLPreElement>(null)
+  const display = useRef<HTMLElement>(null)
   const [seconds, setSeconds] = useState(() => Math.ceil((expiresAt - Date.now()) / 1000))
+  const [copied, setCopied] = useState(false)
+  const resetCopy = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(resetCopy.current), [])
+
+  function showCopied() {
+    if (!display.current) return
+    setCopied(true)
+    window.clearTimeout(resetCopy.current)
+    resetCopy.current = window.setTimeout(() => setCopied(false), 1500)
+  }
+
   const renew = useEffectEvent(refresh)
 
   useEffect(() => {
@@ -36,7 +51,7 @@ export function TotpCode({
     if (navigator.clipboard?.writeText) {
       try {
         await navigator.clipboard.writeText(code)
-        void message.success('已复制验证码')
+        showCopied()
         return
       } catch {
         // Clipboard access may be unavailable on a local HTTP origin.
@@ -51,22 +66,44 @@ export function TotpCode({
     selection.addRange(range)
     if (document.execCommand?.('copy')) {
       selection.removeAllRanges()
-      void message.success('已复制验证码')
+      showCopied()
     } else {
       void message.warning('已选中验证码，请手动复制')
     }
   }
 
   if (seconds <= 0) return <Spin aria-label="正在刷新验证码" />
+  const label = copied ? '已复制验证码' : '复制验证码'
+  const color = seconds <= 5 ? palette.countdownWarning : palette.accent
   return (
-    <div>
-      <pre className="credential-value totp-code" ref={display}>
+    <div className="totp-row">
+      <code className="totp-code" ref={display}>
         {code}
-      </pre>
-      <p>剩余 {seconds} 秒</p>
-      <Button type="primary" onClick={() => void copy()}>
-        复制验证码
-      </Button>
+      </code>
+      <Button
+        type="text"
+        size="large"
+        aria-label={label}
+        title={label}
+        style={{ color: copied ? palette.accent : palette.muted }}
+        icon={<Icon name={copied ? 'check' : 'copy'} />}
+        onClick={() => void copy()}
+      />
+      <span className="sr" role="status">
+        {copied ? label : ''}
+      </span>
+      <Progress
+        type="circle"
+        size={44}
+        strokeWidth={8}
+        strokeColor={color}
+        railColor={palette.lineStrong}
+        percent={Math.min(100, (seconds / periodSeconds) * 100)}
+        format={() => seconds}
+        styles={{ root: { marginInlineStart: 'auto' }, indicator: { color, fontSize: 15 } }}
+        aria-label="验证码剩余时间"
+        aria-valuetext={`剩余 ${seconds} 秒`}
+      />
     </div>
   )
 }

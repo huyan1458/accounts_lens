@@ -91,7 +91,7 @@ public sealed record VaultCredentialValue(CredentialKind Kind, string? Value = n
     public override string ToString() => nameof(VaultCredentialValue);
 }
 
-public sealed record VaultTotpCode(string Code, DateTimeOffset ExpiresAt)
+public sealed record VaultTotpCode(string Code, DateTimeOffset ExpiresAt, int PeriodSeconds)
 {
     public override string ToString() => nameof(VaultTotpCode);
 }

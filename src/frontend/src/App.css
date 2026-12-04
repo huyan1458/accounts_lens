@@ -14,6 +14,7 @@
   --accent-soft: #132a1d;
   --accent-line: #1f4a31;
   --warn: #e5b84b;
+  --countdown-warning: #ff9b52;
   --error: #ff7b72;
   --info: #79c0ff;
   --radius: 3px;
@@ -756,10 +757,18 @@ select:-moz-autofill {
   color: var(--accent);
   user-select: text;
 }
+.totp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 10px 2px;
+  font-family: var(--font-mono);
+}
 .totp-code {
-  font-size: 2rem;
-  letter-spacing: 0.15em;
-  text-align: center;
+  color: var(--accent);
+  font: clamp(1.25rem, 7.6vw, 2rem) / 1.25 var(--font-mono);
+  letter-spacing: 0.1em;
+  user-select: text;
 }
 
 .profile-dialog-container {

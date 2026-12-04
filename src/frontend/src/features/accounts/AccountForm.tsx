@@ -1,20 +1,8 @@
 import { useId, useRef, useState } from 'react'
-import {
-  Alert,
-  Radio,
-  AutoComplete,
-  Button,
-  Drawer,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Select,
-  Space,
-  Switch,
-} from 'antd'
+import { Alert, Radio, AutoComplete, Button, Drawer, Form, Input, Modal, Space, Switch } from 'antd'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { TotpAlgorithm, VaultAccountKind } from '@/generated/enums.generated'
+import { TotpField } from '@/features/accounts/TotpField'
+import { VaultAccountKind } from '@/generated/enums.generated'
 import { QueryError } from '@/components/QueryError'
 import { Prompt } from '@/components/Terminal'
 import { AppError } from '@/lib/api/app-error'
@@ -389,65 +377,7 @@ export function AccountForm({
                   />
                 )}
               </Form.Item>
-              {otp && (
-                <>
-                  <Form.Item
-                    label="TOTP 密钥"
-                    name={['totp', 'secret']}
-                    preserve={false}
-                    rules={[
-                      {
-                        required: true,
-                        pattern: /^[A-Za-z2-7]{26,}=*$/,
-                        message: '请输入有效的 Base32 密钥，解码后至少 16 字节',
-                      },
-                    ]}
-                  >
-                    <Input.Password autoComplete="new-password" maxLength={256} />
-                  </Form.Item>
-                  <Space wrap align="start">
-                    <Form.Item
-                      label="算法"
-                      name={['totp', 'algorithm']}
-                      preserve={false}
-                      initialValue={TotpAlgorithm.Sha1}
-                    >
-                      <Select
-                        style={{ width: 115 }}
-                        options={Object.values(TotpAlgorithm).map((value) => ({
-                          value,
-                          label: value.toUpperCase().replace('SHA', 'SHA-'),
-                        }))}
-                      />
-                    </Form.Item>
-                    <Form.Item
-                      label="位数"
-                      name={['totp', 'digits']}
-                      preserve={false}
-                      initialValue={6}
-                    >
-                      <Select style={{ width: 80 }} options={[{ value: 6 }, { value: 8 }]} />
-                    </Form.Item>
-                    <Form.Item
-                      label="周期（秒）"
-                      name={['totp', 'periodSeconds']}
-                      preserve={false}
-                      initialValue={30}
-                      rules={[
-                        {
-                          required: true,
-                          type: 'integer',
-                          min: 15,
-                          max: 120,
-                          message: '请输入 15 至 120',
-                        },
-                      ]}
-                    >
-                      <InputNumber min={15} max={120} />
-                    </Form.Item>
-                  </Space>
-                </>
-              )}
+              {otp && <TotpField />}
             </>
           )}
           <Form.Item label="备注（选填）" name="note">
