@@ -12,11 +12,12 @@ namespace AccountsLens.Application.Endpoints;
 
 internal static class VaultEndpoints
 {
-    public static void UseVaultCachePolicy(this WebApplication app)
+    public static void UseSensitiveResponseCachePolicy(this WebApplication app)
     {
         app.Use(async (context, next) =>
         {
-            if (context.GetEndpoint()?.Metadata.GetMetadata<VaultEndpoint>() is not null)
+            var metadata = context.GetEndpoint()?.Metadata;
+            if (metadata?.GetMetadata<VaultEndpoint>() != null || metadata?.GetMetadata<PasskeyEndpoint>() != null)
             {
                 context.Response.Headers.CacheControl = "no-store";
             }

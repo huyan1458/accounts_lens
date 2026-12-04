@@ -15,8 +15,17 @@ public static class ServiceCollectionExtensions
     {
         services.AddScoped(typeof(IServiceBase<,>), typeof(ServiceBase<,>));
         services.AddScoped<IEventService, EventService>();
-        services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<AuthService>();
+        services.AddScoped<IAuthService>(sp => sp.GetRequiredService<AuthService>());
         return services;
+    }
+
+    internal static void AddPasskeys(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton(new PasskeySite(configuration["Passkeys:Origin"]));
+        services.AddScoped<PasskeyRepository>();
+        services.AddScoped<PasskeyChallenges>();
+        services.AddScoped<PasskeyService>();
     }
 
     internal static IServiceCollection AddVault(this IServiceCollection services, IConfiguration configuration)

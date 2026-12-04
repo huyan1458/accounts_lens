@@ -21,6 +21,15 @@ internal sealed class VaultUnlockService(ICacheRepository cache, ICurrentUser cu
     public async Task<VaultUnlockResult> UnlockAsync(UnlockVault request, CancellationToken cancellationToken)
     {
         var userId = currentUser.UserId!.Value;
+        await CheckLimitAsync();
+        var hash = await repository.FindPasswordHashAsync(userId, cancellationToken);
+        var valid = PasswordHasher.Verify(request.Password, hash ?? PasswordHasher.DummyHash) && hash is not null;
+        return await CompleteAsync(valid, "本站登录密码错误", cancellationToken);
+    }
+
+    internal async Task CheckLimitAsync()
+    {
+        var userId = currentUser.UserId!.Value;
         var count = await cache.IncrementAsync($"vault-unlock-attempts:{userId:N}",
             TimeSpan.FromSeconds(AttemptWindowSeconds));
         if (count > 5)
@@ -28,16 +37,17 @@ internal sealed class VaultUnlockService(ICacheRepository cache, ICurrentUser cu
             throw new ApiException(HttpStatusCode.TooManyRequests, ErrorCode.RateLimitExceeded,
                 "验证请求过于频繁，请稍后再试");
         }
+    }
 
-        var hash = await repository.FindPasswordHashAsync(userId, cancellationToken);
-        var valid = PasswordHasher.Verify(request.Password, hash ?? PasswordHasher.DummyHash) && hash is not null;
+    internal async Task<VaultUnlockResult> CompleteAsync(bool valid, string failure, CancellationToken cancellationToken)
+    {
         await events.SecurityAsync(valid ? SecurityEventType.VaultUnlockSucceeded : SecurityEventType.VaultUnlockFailed,
             valid ? EventResult.Success : EventResult.Denied, cancellationToken: cancellationToken);
         await database.SaveChangesAsync(cancellationToken);
 
         if (!valid)
         {
-            throw new ApiException(HttpStatusCode.Forbidden, ErrorCode.VaultUnlockFailed, "本站登录密码错误");
+            throw new ApiException(HttpStatusCode.Forbidden, ErrorCode.VaultUnlockFailed, failure);
         }
 
         var expiresAt = timeProvider.GetUtcNow().Add(UnlockLifetime);

@@ -17,3 +17,5 @@
 
 - 使用 React 默认转义展示用户输入。`dangerouslySetInnerHTML` 仅允许用于经 DOMPurify 清洗的内容。通过 CSP 响应头限制脚本来源。
 - 自定义请求头和 JSON 正文不能替代服务端 CSRF 校验。删除重要资源、修改密码等敏感操作须二次确认。
+
+通行密钥登录、管理及解锁遵循[通行密钥](../features/passkeys.md)。两种登录方式共用身份恢复和清理流程。

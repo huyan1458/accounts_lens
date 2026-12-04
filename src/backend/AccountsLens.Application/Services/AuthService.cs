@@ -34,6 +34,11 @@ public sealed class AuthService(
             return null;
         }
 
+        return await CreateSessionAsync(user, cancellationToken);
+    }
+
+    internal async Task<LoginResult> CreateSessionAsync(UserEntity user, CancellationToken cancellationToken)
+    {
         var session = new AuthSession(user.Id, user.Email, user.Role.ToString(),
             DateTimeOffset.UtcNow);
         var sessionId = await sessions.CreateAsync(session,

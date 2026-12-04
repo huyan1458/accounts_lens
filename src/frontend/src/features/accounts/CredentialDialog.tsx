@@ -1,3 +1,4 @@
+import { passkeyUnlock, usePasskeysEnabled } from '@/lib/api/passkeys'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Button, Form, Input, Modal, Spin } from 'antd'
 import { useMutation } from '@tanstack/react-query'
@@ -29,6 +30,7 @@ export function CredentialDialog({
   close: () => void
   purged?: () => void
 }) {
+  const passkeys = usePasskeysEnabled()
   const { type } = action
   const deleting = type === 'purge'
   const generating = type === 'code'
@@ -42,14 +44,15 @@ export function CredentialDialog({
     gcTime: 0,
     meta: { errorPresentation: 'local' },
     // Keep the response and verification password out of mutation data and variables.
-    mutationFn: async () => {
+    mutationFn: async (method?: 'passkey') => {
       const signal = active.current?.signal
       if (!signal || signal.aborted) return
       try {
         if (locked) {
           const password = form.getFieldValue('password')
           form.resetFields()
-          await unlock(password, signal)
+          if (method === 'passkey') await passkeyUnlock(signal)
+          else await unlock(password, signal)
           if (signal.aborted) return
           setLocked(false)
         }
@@ -141,7 +144,14 @@ export function CredentialDialog({
           disabled={request.isPending}
           onFinish={() => request.mutate()}
         >
-          <p>请验证 Accounts Lens 登录密码。验证通过后，当前会话解锁 5 分钟。</p>
+          <p>验证通过后，当前会话解锁 5 分钟。</p>
+          {passkeys && (
+            <Form.Item>
+              <Button block danger={deleting} onClick={() => request.mutate('passkey')}>
+                {deleting ? '使用通行密钥验证并清除' : '使用通行密钥解锁'}
+              </Button>
+            </Form.Item>
+          )}
           <Form.Item
             name="password"
             label="本站登录密码"

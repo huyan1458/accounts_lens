@@ -73,3 +73,5 @@ Redis 用于会话存储、幂等和队列互斥。
 
 - 从仓库根目录构建一个应用镜像，由 ASP.NET Core 在容器的 8080 端口同时提供前端和 API。PostgreSQL、Redis 独立运行，部署凭据在运行时注入。
 - 验收时，首页和构建出的静态资源可访问，直接刷新无扩展名的前端路由可加载首页。缺失的静态资源、非 GET/HEAD 请求及 `/api`、`/health`、`/swagger`、`/openapi` 路径及其子路径不回退到首页。没有前端产物时保留独立 API 的行为。
+
+通行密钥的外部来源配置、Redis 挑战和 PostgreSQL 存储见[通行密钥](../features/passkeys.md)。

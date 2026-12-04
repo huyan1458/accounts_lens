@@ -23,6 +23,7 @@
 | 页面、路由、表单、国际化 | [路由与表单](frontend/routing-forms-i18n.md) |
 | 构建、别名、格式化、性能、枚举生成 | [构建与契约](frontend/build-and-contracts.md) |
 | 账号、凭据版本、TOTP、解锁和历史清除 | [账号凭据库](features/vault.md) |
+| 通行密钥登录、管理、二次解锁 | [通行密钥](features/passkeys.md) |
 
 新增业务领域时在 `features/` 下单独建文件并登记到上表。
 

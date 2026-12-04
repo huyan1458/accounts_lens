@@ -5,6 +5,9 @@ namespace AccountsLens.Application.Events;
 /// </summary>
 public enum AuditAction
 {
+    PasskeyAdded,
+    PasskeyRenamed,
+    PasskeyRemoved,
     UserCreated,
     VaultAccountCreated,
     VaultAccountUpdated,
@@ -30,6 +33,7 @@ public enum SecurityEventType
 /// </summary>
 public enum AuditResourceType
 {
+    Passkey,
     User,
     VaultAccount,
     VaultCredentialVersion

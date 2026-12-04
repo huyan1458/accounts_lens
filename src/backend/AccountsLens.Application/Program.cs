@@ -33,12 +33,13 @@ try
     services.AddApplicationRateLimiting(configuration);
     services.AddApplicationIdempotency(configuration);
     services.AddVault(configuration);
+    services.AddPasskeys(configuration);
     await using var app = builder.Build();
     app.UseApplicationForwardedHeaders();
     app.UseSerilogRequestLogging();
     app.UseMiddleware<ApiExceptionMiddleware>();
     app.UseRouting();
-    app.UseVaultCachePolicy();
+    app.UseSensitiveResponseCachePolicy();
     app.UseMiddleware<OriginValidationMiddleware>();
     app.UseRateLimiter();
     app.UseAuthentication();
@@ -49,6 +50,7 @@ try
     var api = app.MapGroup("/api");
     var v1 = api.MapApiVersion(1);
     v1.MapAuthEndpoints();
+    v1.MapPasskeys();
     v1.MapVaultEndpoints();
 
     app.MapApplicationHealthChecks();

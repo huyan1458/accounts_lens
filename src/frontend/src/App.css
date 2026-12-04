@@ -554,6 +554,9 @@ article div:last-child {
   margin-left: auto;
   color: var(--accent);
 }
+.form {
+  min-width: 0;
+}
 .form > div {
   width: min(368px, 86%);
 }
@@ -808,5 +811,9 @@ select:-moz-autofill {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .account-actions-menu {
+    /* The popup changes its position temporarily to measure alignment. */
+    transition-duration: 0s !important;
   }
 }

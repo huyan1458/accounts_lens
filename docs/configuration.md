@@ -40,6 +40,21 @@ Override `RateLimit__LoginPermitLimit` and `RateLimit__LoginWindowSeconds` when 
 deployment needs different values. An unconfigured proxy causes all clients to
 share the proxy's address.
 
+### Passkeys
+
+Set `Passkeys__Origin=https://accounts.example.com` to the exact public browser
+origin, including a non-default port if present, without a trailing slash. Development
+defaults to the Vite origin `http://localhost:5173`. Override `Passkeys:Origin`
+when using another local port. Restart the API after changing configuration.
+Leaving this unset disables enrollment and authentication with passkeys.
+
+The hostname becomes the WebAuthn RP ID. Keep it stable across deployments.
+Use a browser supporting the WebAuthn JSON methods. Sign in with your password,
+open the lock beside your name and add a passkey. Adding or removing a key
+requires your site password. Removing a binding leaves the device copy intact.
+Keep password access for recovery and domain changes. A new login always starts
+with the vault locked. Either verification method grants five minutes in that session.
+
 ### Account vault
 
 Set `Vault:ActiveKeyId` and `Vault:Keys:<key-id>` in User Secrets for local development.

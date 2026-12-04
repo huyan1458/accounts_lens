@@ -193,6 +193,58 @@ it('imports only owned legacy stars, retries failed imports and persists unstar 
   ])
 })
 
+it('groups table row actions in one menu and toggles the star for that account', async () => {
+  let account = { ...item, revision: 1 }
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/status')) return ok({ enabled: false })
+    if (init.method === 'PATCH') {
+      expect(path).toBe('/api/v1/accounts/one')
+      const body = JSON.parse(String(init.body))
+      writes.push(body)
+      account = { ...account, isStarred: body.isStarred, revision: account.revision + 1 }
+      return ok({ id: account.id, revision: account.revision })
+    }
+    return list([account])
+  })
+  renderApp()
+  await screen.findByText(item.displayName)
+  fireEvent.click(screen.getByRole('radio', { name: '表格' }))
+  const table = within(screen.getByRole('table'))
+  const actionColumn = table
+    .getAllByRole('columnheader')
+    .indexOf(table.getByRole('columnheader', { name: '操作' }))
+  const row = table.getByRole('row', { name: /工作邮箱/ })
+  const actions = within(row).getAllByRole('cell')[actionColumn]
+  const trigger = within(actions).getByRole('button', { name: '工作邮箱 更多操作' })
+  expect(within(actions).getAllByRole('button')).toEqual([trigger])
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+
+  fireEvent.click(trigger)
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  for (const name of ['查看详情', '编辑账号', '历史版本']) {
+    expect(screen.getByRole('menuitem', { name })).toBeTruthy()
+  }
+  expect(screen.queryByRole('menuitem', { name: '查看验证码' })).toBeNull()
+  fireEvent.keyDown(screen.getByRole('menuitem', { name: '查看详情' }), { key: 'Escape' })
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(trigger)
+
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('menuitem', { name: '添加星标' }))
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole('menuitem', { name: '取消星标' }))
+  fireEvent.click(trigger)
+  await screen.findByRole('menuitem', { name: '添加星标' })
+  expect(writes).toEqual([
+    { expectedRevision: 1, isStarred: true },
+    { expectedRevision: 2, isStarred: false },
+  ])
+})
+
 it('confirms credential removal, omits unchanged values and never retries a stale revision', async () => {
   const account = { ...item, revision: 7, hasPassword: true, createdAt: item.updatedAt }
   const writes: unknown[] = []
@@ -362,4 +414,102 @@ it('offers TOTP only for configured accounts and dismisses it when the session e
   fireEvent.click(await screen.findByRole('menuitem', { name: '查看验证码' }))
   await screen.findByText('欢迎回来')
   expect(screen.queryByRole('dialog', { name: '动态验证码' })).toBeNull()
+})
+
+function mockPasskeys(get: ReturnType<typeof vi.fn>) {
+  class Credential {
+    static parseRequestOptionsFromJSON = (options: unknown) => options
+    static parseCreationOptionsFromJSON = (options: unknown) => options
+    static isConditionalMediationAvailable = async () => true
+    toJSON() {
+      return { type: 'public-key' }
+    }
+  }
+  vi.stubGlobal('PublicKeyCredential', Credential)
+  const browser = Object.create(navigator)
+  Object.defineProperty(browser, 'credentials', { value: { get } })
+  vi.stubGlobal('navigator', browser)
+  return new Credential()
+}
+
+it('cancels conditional selection for explicit passkey login and restores the account view', async () => {
+  const get = vi.fn()
+  const credential = mockPasskeys(get)
+  get.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(credential)
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return denied()
+    if (path.endsWith('/status')) return ok({ enabled: true })
+    if (path.endsWith('/login/options')) return ok({ flowId: 'flow', publicKey: {} })
+    if (path.endsWith('/login/finish')) {
+      expect(JSON.parse(String(init.body))).toEqual({
+        flowId: 'flow',
+        credential: { type: 'public-key' },
+      })
+      return ok(user)
+    }
+    return list([item])
+  })
+  renderApp()
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+  expect(screen.getByLabelText('邮箱').getAttribute('autocomplete')).toBe('username webauthn')
+  const pending = get.mock.calls[0][0]
+  expect(pending.mediation).toBe('conditional')
+  click('使用通行密钥登录')
+  await screen.findByText(item.displayName)
+  expect(pending.signal.aborted).toBe(true)
+  expect(get.mock.calls[1][0].mediation).toBe('optional')
+})
+
+it('keeps password login available when the passkey chooser is cancelled', async () => {
+  mockPasskeys(vi.fn().mockRejectedValue(new DOMException('cancelled', 'NotAllowedError')))
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/me')) return denied()
+    if (path.endsWith('/status')) return ok({ enabled: true })
+    if (path.endsWith('/login/options')) return ok({ flowId: 'flow', publicKey: {} })
+    if (path.endsWith('/auth/login')) return ok(user)
+    return list([item])
+  })
+  renderApp()
+  fireEvent.click(await screen.findByText('使用通行密钥登录'))
+  await screen.findByText('未完成通行密钥验证，请重试或使用密码')
+  fill('邮箱', user.email)
+  fill('密码', 'test')
+  click('登录')
+  await screen.findByText(item.displayName)
+})
+
+it('resumes the pending TOTP request after a separate passkey unlock', async () => {
+  const get = vi.fn()
+  get.mockResolvedValue(mockPasskeys(get))
+  const account = { ...item, hasTotp: true, createdAt: item.updatedAt }
+  let unlocked = false
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/status')) return ok({ enabled: true })
+    if (path.endsWith('/one')) return ok(account)
+    if (path.includes('/history')) return ok({ items: [], totalCount: 0, pageSize: 8 })
+    if (path.endsWith('/unlock/options')) return ok({ flowId: 'unlock', publicKey: {} })
+    if (path.endsWith('/unlock/finish')) {
+      expect(JSON.parse(String(init.body))).toEqual({
+        flowId: 'unlock',
+        credential: { type: 'public-key' },
+      })
+      unlocked = true
+      return ok({ expiresAt: new Date(Date.now() + 300000).toISOString() })
+    }
+    if (path.endsWith('/totp/code'))
+      return unlocked
+        ? ok({ code: '001234', expiresAt: new Date(Date.now() + 30000).toISOString() })
+        : Response.json(
+            { succeed: false, code: 'VAULT_LOCKED', message: '请验证' },
+            { status: 403 },
+          )
+    return list([account])
+  })
+  renderApp()
+  fireEvent.click(await screen.findByText(item.displayName))
+  fireEvent.click(await screen.findByRole('button', { name: '查看验证码' }))
+  fireEvent.click(await screen.findByRole('button', { name: '使用通行密钥解锁' }))
+  await screen.findByText('001234')
+  expect(get).toHaveBeenCalledTimes(1)
 })

@@ -24,19 +24,20 @@ public static class RateLimitingServiceCollectionExtensions
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy(LoginPolicyName, context =>
-            {
-                var settings = context.RequestServices.GetRequiredService<IOptions<RateLimitOptions>>().Value;
-                var partitionKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
-                    new FixedWindowRateLimiterOptions
-                    {
-                        AutoReplenishment = true,
-                        PermitLimit = settings.LoginPermitLimit,
-                        QueueLimit = 0,
-                        Window = TimeSpan.FromSeconds(settings.LoginWindowSeconds)
-                    });
-            });
+            foreach (var policy in new[] { LoginPolicyName, "passkey-options", "passkey-finish" })
+                options.AddPolicy(policy, context =>
+                {
+                    var settings = context.RequestServices.GetRequiredService<IOptions<RateLimitOptions>>().Value;
+                    var partitionKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                    return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+                        new FixedWindowRateLimiterOptions
+                        {
+                            AutoReplenishment = true,
+                            PermitLimit = settings.LoginPermitLimit * (policy == "passkey-options" ? 4 : 1),
+                            QueueLimit = 0,
+                            Window = TimeSpan.FromSeconds(settings.LoginWindowSeconds)
+                        });
+                });
             options.OnRejected = async (context, cancellationToken) =>
             {
                 var settings = context.HttpContext.RequestServices

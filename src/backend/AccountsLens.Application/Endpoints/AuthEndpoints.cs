@@ -39,7 +39,11 @@ public static class AuthEndpoints
                 "邮箱或密码错误");
         }
 
-        var options = authOptions.Value;
+        return SignedIn(result, httpContext, authOptions.Value);
+    }
+
+    internal static IResult SignedIn(LoginResult result, HttpContext httpContext, AuthOptions options)
+    {
         httpContext.Response.Cookies.Append(options.CookieName, result.SessionId, new CookieOptions
         {
             HttpOnly = true,

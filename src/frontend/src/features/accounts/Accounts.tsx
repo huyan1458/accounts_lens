@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { PasskeySettings } from '@/features/auth/PasskeySettings'
+import { usePasskeysEnabled } from '@/lib/api/passkeys'
+import { useRef, useState } from 'react'
 import {
   Alert,
   App,
@@ -13,6 +15,7 @@ import {
   Skeleton,
   Table,
   Tooltip,
+  type MenuProps,
 } from 'antd'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -58,6 +61,47 @@ function Status({ on }: { on: boolean }) {
   )
 }
 
+function AccountActions({ name, items }: { name: string; items: MenuProps['items'] }) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  function closeAndFocus() {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
+  return (
+    <span
+      onKeyDownCapture={(event) => {
+        if (open && (event.key === 'Escape' || event.key === 'Tab')) {
+          event.stopPropagation()
+          closeAndFocus()
+        }
+      }}
+    >
+      <Dropdown
+        autoFocus
+        classNames={{ root: 'account-actions-menu' }}
+        open={open}
+        onOpenChange={(next, { source }) => {
+          if (source === 'menu') closeAndFocus()
+          else setOpen(next)
+        }}
+        placement="bottomRight"
+        trigger={['click']}
+        menu={{ items }}
+      >
+        <Button
+          ref={trigger}
+          type="text"
+          aria-label={name + ' 更多操作'}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          icon={<Icon name="ellipsis" />}
+        />
+      </Dropdown>
+    </span>
+  )
+}
+
 export type AccountsSession = {
   user: User
   exit: () => void
@@ -65,6 +109,8 @@ export type AccountsSession = {
 }
 
 export function Accounts() {
+  const passkeys = usePasskeysEnabled()
+  const [settings, setSettings] = useState(false)
   const { user, exit, leaving } = useOutletContext<AccountsSession>()
   const { provider } = useParams<'provider'>()
   const isStarred = useMatch({ path: accountPaths.starred, caseSensitive: true }) !== null
@@ -185,6 +231,19 @@ export function Accounts() {
         <span className="truncate" title={user.email}>
           {user.displayName}
         </span>
+        {passkeys && (
+          <Tooltip title="通行密钥">
+            <Button
+              type="text"
+              aria-label="通行密钥"
+              icon={<Icon name="lock-keyhole" />}
+              onClick={() => {
+                setMenu(false)
+                setSettings(true)
+              }}
+            />
+          </Tooltip>
+        )}
         <Tooltip title="退出登录">
           <Button
             type="text"
@@ -197,6 +256,8 @@ export function Accounts() {
       </footer>
     </>
   )
+  const starDisabled = outdated || toggle.isPending || migration.isPending
+  const starSaving = (a: Account) => toggle.isPending && toggle.variables.id === a.id
   const star = (a: Account) => (
     <Button
       type="text"
@@ -204,8 +265,8 @@ export function Accounts() {
       aria-pressed={a.isStarred}
       className={a.isStarred ? 'gold' : 'muted'}
       icon={a.isStarred ? <span className="filled">★</span> : <Icon name="star" />}
-      disabled={outdated || toggle.isPending || migration.isPending}
-      loading={toggle.isPending && toggle.variables.id === a.id}
+      disabled={starDisabled}
+      loading={starSaving(a)}
       onClick={() => toggle.mutate(a)}
     />
   )
@@ -218,29 +279,29 @@ export function Accounts() {
       </span>
     </button>
   )
-  const more = (a: Account) => (
-    <Dropdown
-      trigger={['click']}
-      menu={{
-        items: [
-          { key: 'detail', label: '查看详情', onClick: () => openDetail(a.id) },
-          ...(a.hasTotp
-            ? [{ key: 'code', label: '查看验证码', onClick: () => setCodeAccount(a.id) }]
-            : []),
-          { key: 'edit', label: '编辑账号', onClick: () => setEditing(a) },
-          { key: 'history', label: '历史版本', onClick: () => openDetail(a.id, true) },
-        ],
-      }}
-    >
-      <Button
-        type="text"
-        aria-label={a.displayName + ' 更多操作'}
-        icon={<Icon name="ellipsis" />}
-      />
-    </Dropdown>
-  )
+  const more = (a: Account, { includeStar = false } = {}) => {
+    const items: NonNullable<MenuProps['items']> = [
+      { key: 'detail', label: '查看详情', onClick: () => openDetail(a.id) },
+      ...(a.hasTotp
+        ? [{ key: 'code', label: '查看验证码', onClick: () => setCodeAccount(a.id) }]
+        : []),
+      { key: 'edit', label: '编辑账号', onClick: () => setEditing(a) },
+      { key: 'history', label: '历史版本', onClick: () => openDetail(a.id, true) },
+    ]
+    if (includeStar) {
+      const starLabel = a.isStarred ? '取消星标' : '添加星标'
+      items.push({
+        key: 'star',
+        label: starSaving(a) ? '正在更新星标…' : starLabel,
+        disabled: starDisabled,
+        onClick: () => toggle.mutate(a),
+      })
+    }
+    return <AccountActions name={a.displayName} items={items} />
+  }
   return (
     <div className="shell">
+      {settings && <PasskeySettings close={() => setSettings(false)} />}
       <aside>{side}</aside>
       <Drawer
         placement="left"
@@ -378,12 +439,9 @@ export function Accounts() {
               },
               {
                 title: '操作',
-                render: (_, a) => (
-                  <>
-                    {star(a)}
-                    {more(a)}
-                  </>
-                ),
+                width: 80,
+                align: 'center',
+                render: (_, a) => more(a, { includeStar: true }),
               },
             ]}
           />
