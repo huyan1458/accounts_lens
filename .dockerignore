@@ -1,0 +1,17 @@
+**
+!global.json
+!src/backend/AccountsLens.Application/**/*.cs
+!src/backend/AccountsLens.Application/*.csproj
+!src/backend/AccountsLens.Application/appsettings.json
+!src/backend/AccountsLens.Contracts/**/*.cs
+!src/backend/AccountsLens.Contracts/*.csproj
+!src/frontend/package.json
+!src/frontend/pnpm-lock.yaml
+!src/frontend/tsconfig*.json
+!src/frontend/vite.config.ts
+!src/frontend/index.html
+!src/frontend/src/**
+!src/frontend/public/**
+**/bin
+**/obj
+**/.env*

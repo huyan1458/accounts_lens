@@ -53,6 +53,7 @@ try
 
     app.MapApplicationHealthChecks();
     app.MapApplicationApiDocumentation();
+    app.UseFrontend();
 
     await using var startedRegistration = app.Lifetime.ApplicationStarted.Register(() =>
     {

@@ -30,6 +30,27 @@ pnpm dev
 
 后端默认监听 `http://localhost:5142`，前端默认监听 `http://localhost:5173`。健康检查为 `/health/live`、`/health/ready`，Development 环境的 API 文档为 `/openapi/v1.json` 和 `/swagger`。完整配置说明见 [docs/configuration.md](docs/configuration.md)。
 
+## Docker 单镜像部署
+
+在仓库根目录执行 `docker build -t accounts-lens:local .`。镜像默认以 Production 运行，由 ASP.NET Core 在同一端口提供 React 页面、`/api` 和健康检查。运行时无需 Node.js。PostgreSQL 和 Redis 独立运行。
+
+复用本仓库 Compose 依赖时，先按快速开始配置 `.env`，再准备仅本机可读的 `app.env`。将以下占位值替换为实际配置，数据库名、用户名和密码与 Compose 保持一致。
+
+```dotenv
+ConnectionStrings__Postgres=Host=postgres;Database=accounts-lens;Username=postgres;Password=<数据库密码>
+ConnectionStrings__Redis=redis:6379,password=<Redis密码>
+```
+
+使用凭据库时，另按[配置说明](docs/configuration.md#account-vault)注入并备份加密密钥。生产环境通过密钥管理系统或环境变量提供配置。
+
+```sh
+docker compose up -d --wait postgres redis
+docker run -d --name accounts-lens --network accounts_lens_default \
+  --env-file app.env -p 127.0.0.1:8080:8080 accounts-lens:local
+```
+
+如修改过 Compose 项目名，请相应替换网络名。访问 [首页](http://localhost:8080/) 和[就绪检查](http://localhost:8080/health/ready)。启动会自动迁移数据库，Production 不创建开发账号。对外部署时请使用 HTTPS，并按配置说明设置可信反向代理。
+
 ## 常用命令
 
 ```sh
