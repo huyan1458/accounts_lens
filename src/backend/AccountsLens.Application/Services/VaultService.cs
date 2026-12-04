@@ -12,6 +12,7 @@ using AccountsLens.Application.Persistence.Models;
 using AccountsLens.Application.Persistence.Repositories;
 using AccountsLens.Application.Persistence.Transactions;
 using AccountsLens.Contracts;
+using AccountsLens.Contracts.Auth;
 using AccountsLens.Contracts.Vault;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -20,7 +21,8 @@ namespace AccountsLens.Application.Services;
 
 internal sealed class VaultService(VaultRepository repository, AccountsLensDbContext database,
     ITransactionExecutor transactions,
-    IEventService events, VaultCryptography cryptography, TimeProvider clock, VaultUnlockService unlock)
+    IEventService events, VaultCryptography cryptography, TimeProvider clock, VaultUnlockService unlock,
+    PasskeyService passkeys)
 {
     public Task<VaultAccountReceipt> CreateAsync(Guid ownerId, CreateVaultAccount request,
         VaultOperation? operation, CancellationToken cancellationToken)
@@ -51,6 +53,61 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
             // A concurrent update can claim the same credential revision before EF checks the account token.
             throw VaultErrors.RevisionConflict();
         }
+    }
+
+    public async Task DeleteAsync(Guid ownerId, Guid accountId, DeleteVaultAccount request,
+        CancellationToken cancellationToken)
+    {
+        var account = await GetDeletionTargetAsync(ownerId, accountId, request.ExpectedRevision, cancellationToken);
+        if (!await unlock.VerifyPasswordAsync(request.CurrentPassword, cancellationToken))
+        {
+            throw await RecordDeletionFailureAsync("本站登录密码错误", cancellationToken);
+        }
+
+        await DeleteVerifiedAsync(account, cancellationToken);
+    }
+
+    public async Task<PasskeyOptions> DeletePasskeyOptionsAsync(Guid ownerId, Guid accountId,
+        StartVaultAccountDeletion request, CancellationToken cancellationToken)
+    {
+        var account = await GetAsync(ownerId, accountId, cancellationToken);
+        RequireRevision(account.Revision, request.ExpectedRevision);
+        return await passkeys.OptionsAsync(PasskeyPurpose.VaultDelete, cancellationToken,
+            new PasskeyChallenges.VaultDeletion(accountId, account.Revision));
+    }
+
+    public async Task DeleteWithPasskeyAsync(Guid ownerId, Guid accountId, FinishPasskey request,
+        CancellationToken cancellationToken)
+    {
+        var revision = await passkeys.VerifyVaultDeletionAsync(accountId, request, cancellationToken)
+            ?? throw await RecordDeletionFailureAsync(PasskeyService.VerificationFailed, cancellationToken);
+        var account = await GetDeletionTargetAsync(ownerId, accountId, revision, cancellationToken);
+        await DeleteVerifiedAsync(account, cancellationToken);
+    }
+
+    private async Task<VaultAccount> GetDeletionTargetAsync(Guid ownerId, Guid accountId, long revision,
+        CancellationToken cancellationToken)
+    {
+        var account = await repository.FindTrackedAccountAsync(ownerId, accountId, cancellationToken)
+            ?? throw VaultErrors.AccountNotFound();
+        RequireRevision(account.Revision, revision);
+        return account;
+    }
+
+    private async Task<ApiException> RecordDeletionFailureAsync(string message, CancellationToken cancellationToken)
+    {
+        await events.SecurityAsync(SecurityEventType.VaultAccountDeleteFailed, EventResult.Denied,
+            cancellationToken: cancellationToken);
+        await database.SaveChangesAsync(cancellationToken);
+        return new ApiException(HttpStatusCode.Forbidden, ErrorCode.InvalidCredentials, message);
+    }
+
+    private async Task DeleteVerifiedAsync(VaultAccount account, CancellationToken cancellationToken)
+    {
+        repository.Remove(account);
+        await events.AuditAsync(AuditAction.VaultAccountDeleted, AuditResourceType.VaultAccount,
+            account.Id.ToString(), EventResult.Success, cancellationToken: cancellationToken);
+        await database.SaveChangesAsync(cancellationToken);
     }
 
     public Task<PagedResult<VaultAccountSummary>> ListAsync(Guid ownerId, int page, int pageSize,
@@ -143,6 +200,7 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
             Kind = request.Kind,
             Provider = request.Provider,
             DisplayName = request.DisplayName.Trim(),
+            Note = NormalizeNote(request.Note),
             MaskedLoginName = request.LoginName is { } loginName ? Mask(loginName) : null,
             HasPassword = request.Password is not null,
             HasTotp = request.Totp is not null,
@@ -180,10 +238,7 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
     {
         var account = await repository.FindTrackedAccountAsync(ownerId, accountId, cancellationToken)
             ?? throw VaultErrors.AccountNotFound();
-        if (account.Revision != request.ExpectedRevision)
-        {
-            throw VaultErrors.RevisionConflict();
-        }
+        RequireRevision(account.Revision, request.ExpectedRevision);
 
         var websiteFields = request.Provider is not null || request.LoginName is not null ||
             request.Password is not null || request.Totp is not null;
@@ -207,6 +262,11 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         account.IsStarred = request.IsStarred ?? account.IsStarred;
         account.Provider = request.Provider ?? account.Provider;
         account.DisplayName = request.DisplayName?.Trim() ?? account.DisplayName;
+        if (request.Note is not null)
+        {
+            account.Note = NormalizeNote(request.Note);
+        }
+
         account.MaskedLoginName = request.LoginName is null ? account.MaskedLoginName : Mask(request.LoginName);
         account.Revision++;
         account.UpdatedAt = now;
@@ -398,6 +458,17 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         });
         return result;
     }
+
+    private static void RequireRevision(long actual, long expected)
+    {
+        if (actual != expected)
+        {
+            throw VaultErrors.RevisionConflict();
+        }
+    }
+
+    private static string? NormalizeNote(string? note) =>
+        string.IsNullOrWhiteSpace(note) ? null : note.Trim().ReplaceLineEndings("\n");
 
     private static string Mask(string loginName)
     {

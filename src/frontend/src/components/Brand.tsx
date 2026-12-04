@@ -12,7 +12,7 @@ export function Brand() {
       </b>
       <span className="brand-name">
         <Prompt />
-        accounts-lens
+        账号云
         <Cursor still />
       </span>
     </div>

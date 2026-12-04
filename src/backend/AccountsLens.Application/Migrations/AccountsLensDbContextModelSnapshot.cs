@@ -298,6 +298,11 @@ namespace AccountsLens.Application.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("masked_login_name");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("note");
+
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid")
                         .HasColumnName("owner_id");

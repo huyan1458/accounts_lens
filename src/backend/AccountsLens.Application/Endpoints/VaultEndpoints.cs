@@ -6,7 +6,9 @@ using AccountsLens.Application.Extensions;
 using AccountsLens.Application.Idempotency;
 using AccountsLens.Application.Services;
 using AccountsLens.Contracts;
+using AccountsLens.Contracts.Auth;
 using AccountsLens.Contracts.Vault;
+using Microsoft.AspNetCore.Mvc;
 
 namespace AccountsLens.Application.Endpoints;
 
@@ -23,6 +25,10 @@ internal static class VaultEndpoints
         group.MapGet("/{id:guid}", GetAsync);
         group.MapPatch("/{id:guid}", UpdateAsync).WithRequestValidation<UpdateVaultAccount>()
             .WithMetadata(new VaultWriteEndpoint());
+        group.MapDelete("/{id:guid}", DeleteAsync).WithRequestValidation<DeleteVaultAccount>();
+        var passkeyDelete = group.MapGroup("/{id:guid}/delete/passkey").AddEndpointFilter<PasskeyRequestFilter>();
+        passkeyDelete.MapPost("/options", DeletePasskeyOptionsAsync).WithRequestValidation<StartVaultAccountDeletion>();
+        passkeyDelete.MapPost("/finish", DeletePasskeyFinishAsync).WithRequestValidation<FinishPasskey>();
         group.MapGet("/{id:guid}/history", HistoryAsync);
         group.MapPost("/unlock", UnlockAsync).WithRequestValidation<UnlockVault>();
         group.MapPost("/{id:guid}/credentials/{versionId:guid}/reveal", RevealAsync);
@@ -43,9 +49,35 @@ internal static class VaultEndpoints
         ApiResults.Ok(await service.UpdateAsync(user.UserId!.Value, id, request,
             VaultRequestMiddleware.GetOperation(context), cancellationToken));
 
+    private static async Task<IResult> DeleteAsync(Guid id, [FromBody] DeleteVaultAccount request,
+        HttpContext context, ICurrentUser user, VaultService service, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await service.DeleteAsync(user.UserId!.Value, id, request, cancellationToken);
+            return ApiResults.Ok<object?>(null);
+        }
+        catch (ApiException exception) when (exception.Status == HttpStatusCode.TooManyRequests)
+        {
+            SetPasswordRetryAfter(context);
+            throw;
+        }
+    }
+
     private static async Task<IResult> GetAsync(Guid id, ICurrentUser user, VaultService service,
         CancellationToken cancellationToken) =>
         ApiResults.Ok(await service.GetAsync(user.UserId!.Value, id, cancellationToken));
+
+    private static async Task<IResult> DeletePasskeyOptionsAsync(Guid id, StartVaultAccountDeletion request,
+        ICurrentUser user, VaultService service, CancellationToken cancellationToken) =>
+        ApiResults.Ok(await service.DeletePasskeyOptionsAsync(user.UserId!.Value, id, request, cancellationToken));
+
+    private static async Task<IResult> DeletePasskeyFinishAsync(Guid id, FinishPasskey request, ICurrentUser user,
+        VaultService service, CancellationToken cancellationToken)
+    {
+        await service.DeleteWithPasskeyAsync(user.UserId!.Value, id, request, cancellationToken);
+        return ApiResults.Ok<object?>(null);
+    }
 
     private static async Task<IResult> ListAsync(int? page, int? pageSize, ICurrentUser user,
         VaultService service, CancellationToken cancellationToken)
@@ -71,11 +103,13 @@ internal static class VaultEndpoints
         }
         catch (ApiException exception) when (exception.Status == HttpStatusCode.TooManyRequests)
         {
-            context.Response.Headers.RetryAfter = VaultUnlockService.AttemptWindowSeconds.ToString(
-                CultureInfo.InvariantCulture);
+            SetPasswordRetryAfter(context);
             throw;
         }
     }
+
+    private static void SetPasswordRetryAfter(HttpContext context) =>
+        context.Response.Headers.RetryAfter = VaultUnlockService.AttemptWindowSeconds.ToString(CultureInfo.InvariantCulture);
 
     private static async Task<IResult> RevealAsync(Guid id, Guid versionId, ICurrentUser user, VaultService service,
         CancellationToken cancellationToken) =>

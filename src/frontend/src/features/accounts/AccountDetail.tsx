@@ -149,6 +149,14 @@ export function AccountDetail({
                       ),
                     },
                   ]),
+              {
+                label: '备注',
+                children: (
+                  <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                    {a.note ?? '未填写'}
+                  </span>
+                ),
+              },
               { label: '创建时间', children: new Date(a.createdAt).toLocaleString('zh-CN') },
               { label: '更新时间', children: new Date(a.updatedAt).toLocaleString('zh-CN') },
             ]}

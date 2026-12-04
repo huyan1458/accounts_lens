@@ -11,6 +11,7 @@ public enum AuditAction
     UserCreated,
     VaultAccountCreated,
     VaultAccountUpdated,
+    VaultAccountDeleted,
     VaultCredentialRevealed,
     VaultTotpGenerated,
     VaultHistoryPurged
@@ -26,6 +27,7 @@ public enum SecurityEventType
     Logout,
     VaultUnlockSucceeded,
     VaultUnlockFailed,
+    VaultAccountDeleteFailed,
     SessionRevoked,
     OtherSessionsRevoked,
     PasswordChanged,

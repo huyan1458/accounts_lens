@@ -169,7 +169,29 @@ it('returns to login on each expired session and allows signing in again', async
   }
 })
 
-it('reuses the creation key after a failed save, reloads the list and signs out', async () => {
+it('validates additions from the drawer footer and discards the draft when cancelled', async () => {
+  const fetch = vi.fn(async (path: string) => (path.endsWith('/me') ? ok(user) : list([])))
+  vi.stubGlobal('fetch', fetch)
+  renderApp()
+  await screen.findByText('还没有账号')
+
+  click('添加账号')
+  const drawer = await screen.findByRole('dialog')
+  expect(within(drawer).getByText('添加账号')).toBeTruthy()
+  fireEvent.click(within(drawer).getByRole('button', { name: '保存账号' }))
+  await within(drawer).findByText('请输入显示名称')
+  expect(fetch.mock.calls.some(([path]) => path === '/api/v1/accounts')).toBe(false)
+
+  fill('显示名称', '未保存的账号')
+  fireEvent.click(within(drawer).getByRole('button', { name: /取\s*消/ }))
+  await waitFor(() => expect(drawer.isConnected).toBe(false))
+
+  click('添加账号')
+  const reopened = within(await screen.findByRole('dialog'))
+  expect((reopened.getByLabelText('显示名称') as HTMLInputElement).value).toBe('')
+})
+
+it('reuses the creation key after a failed save, closes the drawer and reloads the list', async () => {
   const keys: string[] = []
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     if (path.endsWith('/me')) return ok(user)
@@ -179,6 +201,7 @@ it('reuses the creation key after a failed save, reloads the list and signs out'
         provider: 'google',
         displayName: item.displayName,
         loginName: 'sample@example.test',
+        note: '个人账号\n用于通知',
       })
       keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '')
       if (keys.length === 1) return new Response('', { status: 503 })
@@ -189,9 +212,11 @@ it('reuses the creation key after a failed save, reloads the list and signs out'
   renderApp()
   await screen.findByText('还没有账号')
   click('添加账号')
+  const drawer = await screen.findByRole('dialog')
   fill('账号类型', 'google')
   fill('显示名称', item.displayName)
   fill('登录名', 'sample@example.test')
+  fill('备注（选填）', '个人账号\n用于通知')
   click('保存账号')
   await waitFor(() => expect(keys).toHaveLength(1))
   await waitFor(() =>
@@ -199,6 +224,7 @@ it('reuses the creation key after a failed save, reloads the list and signs out'
   )
   click('保存账号')
   await screen.findByText(item.displayName)
+  await waitFor(() => expect(drawer.isConnected).toBe(false))
   expect(keys[0]).toBeTruthy()
   expect(keys[1]).toBe(keys[0])
   click('退出登录')
@@ -291,8 +317,139 @@ it('groups table row actions in one menu and toggles the star for that account',
   ])
 })
 
+it('deletes a website account after password confirmation and leaves the account on failure', async () => {
+  const account = { ...item, revision: 7 }
+  const writes: unknown[] = []
+  let removed = false
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (init.method === 'DELETE') {
+      expect(path).toBe('/api/v1/accounts/one')
+      const body = JSON.parse(String(init.body))
+      writes.push(body)
+      if (body.currentPassword !== ' test-site-password ')
+        return Response.json(
+          { succeed: false, code: 'INVALID_CREDENTIALS', message: '本站登录密码错误' },
+          { status: 403 },
+        )
+      removed = true
+      return ok(undefined)
+    }
+    return list(removed ? [] : [account])
+  })
+  const router = renderApp('/accounts/platform/google')
+  await screen.findByText(account.displayName)
+  async function openDelete() {
+    click('工作邮箱 更多操作')
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除账号' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('删除账号')).toBeTruthy()
+    return dialog
+  }
+
+  const dialog = await openDelete()
+  expect(within(dialog).getByText(/全部凭据历史/)).toBeTruthy()
+  click('验证并删除')
+  await within(dialog).findByText('请输入本站登录密码')
+  fill('本站登录密码', 'cancelled-password')
+  fireEvent.click(within(dialog).getByRole('button', { name: /取\s*消/ }))
+  expect(writes).toEqual([])
+
+  await openDelete()
+  expect((screen.getByLabelText('本站登录密码') as HTMLInputElement).value).toBe('')
+  fill('本站登录密码', 'wrong')
+  click('验证并删除')
+  await screen.findByText('本站登录密码错误')
+  expect((screen.getByLabelText('本站登录密码') as HTMLInputElement).value).toBe('')
+  expect(
+    within(screen.getByRole('main', { hidden: true })).getByText(account.displayName),
+  ).toBeTruthy()
+  fill('本站登录密码', ' test-site-password ')
+  click('验证并删除')
+  await screen.findByText('账号已删除')
+  expect(screen.queryByText(account.displayName)).toBeNull()
+  expect(router.state.location.pathname).toBe('/accounts/platform/google')
+  expect(writes).toEqual([
+    { expectedRevision: 7, currentPassword: 'wrong' },
+    { expectedRevision: 7, currentPassword: ' test-site-password ' },
+  ])
+})
+
+it('refreshes a changed SSH entry from the table before allowing another deletion attempt', async () => {
+  const account = {
+    ...item,
+    kind: 'sshKey',
+    provider: undefined,
+    displayName: '工作站',
+    revision: 1,
+  }
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (init.method === 'DELETE') {
+      writes.push(JSON.parse(String(init.body)))
+      account.revision = 2
+      return Response.json(
+        { succeed: false, code: 'CONCURRENCY_CONFLICT', message: '账号已修改，请刷新后重试' },
+        { status: 409 },
+      )
+    }
+    return list([{ ...account }])
+  })
+  renderApp('/accounts/ssh')
+  await screen.findByText(account.displayName)
+  fireEvent.click(screen.getByRole('radio', { name: '表格' }))
+  click('工作站 更多操作')
+  fireEvent.click(await screen.findByRole('menuitem', { name: '删除 SSH 密钥' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText('删除 SSH 密钥')).toBeTruthy()
+  fill('本站登录密码', 'test-site-password')
+  click('验证并删除')
+  await screen.findByText('条目已更新或删除，请刷新列表。')
+  expect(screen.queryByLabelText('本站登录密码')).toBeNull()
+  expect(screen.queryByRole('button', { name: '验证并删除' })).toBeNull()
+  click('刷新列表')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(within(screen.getByRole('table')).getByText(account.displayName)).toBeTruthy()
+  expect(writes).toEqual([{ expectedRevision: 1, currentPassword: 'test-site-password' }])
+})
+
+it('clears an account note through a metadata-only edit and refreshes its detail', async () => {
+  const account = { ...item, note: '工作账号\n用于通知', revision: 1, createdAt: item.updatedAt }
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (init.method === 'PATCH') {
+      writes.push(JSON.parse(String(init.body)))
+      return ok({ id: account.id, revision: account.revision + 1 })
+    }
+    const current = writes.length ? { ...account, note: undefined } : account
+    if (path.includes('/history')) return ok({ items: [], totalCount: 0, pageSize: 8 })
+    if (path.endsWith('/one')) return ok(current)
+    return list([current])
+  })
+  renderApp()
+  fireEvent.click(await screen.findByText(account.displayName))
+  expect(await screen.findByText('工作账号 用于通知')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: '编辑账号' }))
+  expect((screen.getByLabelText('备注（选填）') as HTMLTextAreaElement).value).toBe(account.note)
+  fill('备注（选填）', '')
+  click('保存账号')
+  await screen.findByText('账号已更新')
+  expect(writes).toEqual([{ expectedRevision: account.revision, note: '' }])
+  expect(screen.queryByText('确认修改凭据？')).toBeNull()
+  fireEvent.click(await screen.findByText(account.displayName))
+  expect(await screen.findByText('未填写')).toBeTruthy()
+})
+
 it('confirms credential removal, omits unchanged values and never retries a stale revision', async () => {
-  const account = { ...item, revision: 7, hasPassword: true, createdAt: item.updatedAt }
+  const account = {
+    ...item,
+    note: '现有备注',
+    revision: 7,
+    hasPassword: true,
+    createdAt: item.updatedAt,
+  }
   const writes: unknown[] = []
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     if (path.endsWith('/me')) return ok(user)
@@ -477,6 +634,67 @@ function mockPasskeys(get: ReturnType<typeof vi.fn>, create?: ReturnType<typeof 
   vi.stubGlobal('navigator', browser)
   return new Credential()
 }
+
+it('deletes an account with a dedicated passkey challenge and cancels the chooser when closed', async () => {
+  const get = vi.fn()
+  const credential = mockPasskeys(get)
+  get
+    .mockImplementationOnce(
+      ({ signal }: CredentialRequestOptions) =>
+        new Promise((_, reject) =>
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        ),
+    )
+    .mockRejectedValueOnce(new DOMException('cancelled', 'NotAllowedError'))
+    .mockResolvedValue(credential)
+  const confirmations: unknown[] = []
+  let challengeCount = 0
+  const base = '/api/v1/accounts/one/delete/passkey'
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/status')) return ok({ enabled: true })
+    if (path.startsWith('/api/v1/accounts?'))
+      return list(confirmations.length ? [] : [{ ...item, revision: 7 }])
+    if (path === base + '/options') {
+      expect(JSON.parse(String(init.body))).toEqual({ expectedRevision: 7 })
+      return ok({ flowId: 'challenge-' + ++challengeCount, publicKey: {} })
+    }
+    if (path === base + '/finish') {
+      confirmations.push(JSON.parse(String(init.body)))
+      return ok(undefined)
+    }
+    throw Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  renderApp()
+  await screen.findByText(item.displayName)
+
+  async function openDelete() {
+    click('工作邮箱 更多操作')
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除账号' }))
+    return within(await screen.findByRole('dialog'))
+  }
+
+  const opened = await openDelete()
+  fireEvent.click(await opened.findByRole('button', { name: '使用通行密钥验证并删除' }))
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+  fireEvent.click(opened.getByRole('button', { name: /取\s*消/ }))
+  await waitFor(() => expect(get.mock.calls[0][0].signal.aborted).toBe(true))
+  expect(confirmations).toEqual([])
+
+  const reopened = await openDelete()
+  fill('本站登录密码', 'unused-password')
+  fireEvent.click(await reopened.findByRole('button', { name: '使用通行密钥验证并删除' }))
+  await reopened.findByText('未完成通行密钥验证，请重试或使用密码')
+  expect(reopened.getByLabelText<HTMLInputElement>('本站登录密码').value).toBe('')
+  expect(reopened.getByRole('button', { name: '验证并删除' })).toBeTruthy()
+  expect(confirmations).toEqual([])
+
+  click('使用通行密钥验证并删除')
+  await screen.findByText('账号已删除')
+  expect(confirmations).toEqual([{ flowId: 'challenge-3', credential: { type: 'public-key' } }])
+  expect(screen.queryByText(item.displayName)).toBeNull()
+})
 
 it('cancels pending passkey registration when leaving password management', async () => {
   const create = vi.fn(

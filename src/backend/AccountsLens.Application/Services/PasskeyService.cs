@@ -20,10 +20,11 @@ internal sealed class PasskeyService(PasskeySite site, PasskeyChallenges flows, 
     ICurrentUser current, ICacheRepository cache, IEventService events, AuthService auth,
     VaultUnlockService vault, TimeProvider clock)
 {
+    internal const string VerificationFailed = "通行密钥验证失败或已过期，请重试";
     private Guid Owner => current.UserId!.Value;
     private Fido2 Provider => site.Provider ?? throw Invalid();
     private static ApiException Invalid() => new(HttpStatusCode.Forbidden, ErrorCode.InvalidCredentials,
-        "通行密钥验证失败或已过期，请重试");
+        VerificationFailed);
 
     public Task<List<PasskeyInfo>> ListAsync(CancellationToken ct) => keys.ListAsync(Owner, ct);
 
@@ -101,16 +102,19 @@ internal sealed class PasskeyService(PasskeySite site, PasskeyChallenges flows, 
         await keys.SaveAsync(ct);
     }
 
-    public async Task<PasskeyOptions> OptionsAsync(PasskeyPurpose purpose, CancellationToken ct)
+    public async Task<PasskeyOptions> OptionsAsync(PasskeyPurpose purpose, CancellationToken ct,
+        PasskeyChallenges.VaultDeletion? deletion = null)
     {
-        var allowed = purpose == PasskeyPurpose.Unlock ? await DescriptorsAsync(ct) : [];
-        if (purpose == PasskeyPurpose.Unlock && allowed.Length == 0)
-            throw new ApiException(HttpStatusCode.Forbidden, ErrorCode.VaultUnlockFailed, "尚未绑定通行密钥，请使用密码");
+        var allowed = purpose == PasskeyPurpose.Login ? [] : await DescriptorsAsync(ct);
+        if (purpose != PasskeyPurpose.Login && allowed.Length == 0)
+            throw new ApiException(HttpStatusCode.Forbidden,
+                purpose == PasskeyPurpose.Unlock ? ErrorCode.VaultUnlockFailed : ErrorCode.InvalidCredentials,
+                "尚未绑定通行密钥，请使用密码");
         var options = Provider.GetAssertionOptions(new()
         {
             AllowedCredentials = allowed, UserVerification = UserVerificationRequirement.Required
         });
-        return await flows.IssueAsync(purpose, options.ToJson());
+        return await flows.IssueAsync(purpose, options.ToJson(), deletion: deletion);
     }
 
     public async Task<LoginResult> LoginAsync(FinishPasskey request, IPAddress? remoteAddress, SessionClient client,
@@ -123,26 +127,42 @@ internal sealed class PasskeyService(PasskeySite site, PasskeyChallenges flows, 
         }
         await events.SecurityAsync(SecurityEventType.LoginFailed, EventResult.Denied, cancellationToken: ct);
         await keys.SaveAsync(ct);
-        throw new ApiException(HttpStatusCode.Unauthorized, ErrorCode.InvalidCredentials, Invalid().Message);
+        throw new ApiException(HttpStatusCode.Unauthorized, ErrorCode.InvalidCredentials, VerificationFailed);
     }
 
     public async Task<VaultUnlockResult> UnlockAsync(FinishPasskey request, CancellationToken ct)
     {
         await vault.CheckLimitAsync();
         var user = await VerifyAsync(PasskeyPurpose.Unlock, request, ct);
-        return await vault.CompleteAsync(user != null, Invalid().Message, ct);
+        return await vault.CompleteAsync(user != null, VerificationFailed, ct);
+    }
+
+    public async Task<long?> VerifyVaultDeletionAsync(Guid accountId, FinishPasskey request, CancellationToken ct)
+    {
+        await vault.CheckLimitAsync();
+        var flow = await flows.TakeAsync(PasskeyPurpose.VaultDelete, request.FlowId, accountId);
+        if (flow?.Deletion is not { } deletion ||
+            await VerifyAssertionAsync(PasskeyPurpose.VaultDelete, request, flow, ct) is null)
+            return null;
+
+        return deletion.Revision;
     }
 
     private async Task<UserEntity?> VerifyAsync(PasskeyPurpose purpose, FinishPasskey request, CancellationToken ct)
     {
         var flow = await flows.TakeAsync(purpose, request.FlowId);
-        if (flow == null) return null;
+        return flow is null ? null : await VerifyAssertionAsync(purpose, request, flow, ct);
+    }
+
+    private async Task<UserEntity?> VerifyAssertionAsync(PasskeyPurpose purpose, FinishPasskey request,
+        PasskeyChallenges.Challenge flow, CancellationToken ct)
+    {
         try
         {
             var response = Read<AuthenticatorAssertionRawResponse>(request);
             if (response.RawId is not { Length: > 0 and <= 1023 }) return null;
             var key = await keys.FindAsync(response.RawId, ct);
-            if (key == null || (purpose == PasskeyPurpose.Unlock && key.UserId != Owner)) return null;
+            if (key == null || (purpose != PasskeyPurpose.Login && key.UserId != Owner)) return null;
             var handle = key.UserId.ToByteArray();
             if (purpose == PasskeyPurpose.Login && response.Response?.UserHandle?.SequenceEqual(handle) != true)
                 return null;
@@ -155,7 +175,7 @@ internal sealed class PasskeyService(PasskeySite site, PasskeyChallenges flows, 
             }, ct);
             var user = await keys.UserAsync(key.UserId, ct);
             if (user == null) return null;
-            // The caller commits usage and the security event together before granting access.
+            // The caller commits usage with the verified operation.
             key.SignCount = result.SignCount;
             key.LastUsedAt = clock.GetUtcNow();
             return user;

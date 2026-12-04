@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiRequest } from './request'
-import { AppError } from './app-error'
-import type { User } from './auth'
+import { accountPath } from '@/lib/api/accounts'
+import { apiRequest } from '@/lib/api/request'
+import { AppError } from '@/lib/api/app-error'
+import type { User } from '@/lib/api/auth'
 
 const path = '/api/v1/auth/passkeys'
 export type Passkey = { id: string; name: string; createdAt: string; lastUsedAt?: string }
@@ -43,6 +44,23 @@ async function select(operation: () => Promise<Credential | null>, signal: Abort
   throw new AppError('business', '未完成通行密钥验证，请重试或使用密码')
 }
 
+async function getAssertion(
+  { flowId, publicKey }: Options<PublicKeyCredentialRequestOptionsJSON>,
+  signal: AbortSignal,
+  conditional = false,
+) {
+  const credential = await select(
+    () =>
+      navigator.credentials.get({
+        publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey),
+        mediation: conditional ? 'conditional' : 'optional',
+        signal,
+      }),
+    signal,
+  )
+  return { flowId, credential }
+}
+
 async function assert<T>(
   purpose: 'login' | 'unlock',
   signal: AbortSignal,
@@ -55,26 +73,34 @@ async function assert<T>(
     auth: purpose === 'login' ? 'public' : 'required',
     signal,
   } as const
-  const { flowId, publicKey } = await apiRequest<Options<PublicKeyCredentialRequestOptionsJSON>>(
+  const challenge = await apiRequest<Options<PublicKeyCredentialRequestOptionsJSON>>(
     base + '/options',
     options,
   )
-  const credential = await select(
-    () =>
-      navigator.credentials.get({
-        publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey),
-        mediation: conditional ? 'conditional' : 'optional',
-        signal,
-      }),
-    signal,
-  )
+  const assertion = await getAssertion(challenge, signal, conditional)
   selected?.()
-  return apiRequest<T>(base + '/finish', { ...options, json: { flowId, credential } })
+  return apiRequest<T>(base + '/finish', { ...options, json: assertion })
 }
 export const passkeyLogin = (signal: AbortSignal, conditional = false, selected?: () => void) =>
   assert<User>('login', signal, conditional, selected)
 export const passkeyUnlock = (signal: AbortSignal) =>
   assert<{ expiresAt: string }>('unlock', signal)
+export async function passkeyDeleteAccount(
+  id: string,
+  expectedRevision: number,
+  signal: AbortSignal,
+  selected: () => void,
+) {
+  const base = accountPath(id) + '/delete/passkey'
+  const options = { method: 'POST', cache: 'no-store', signal } as const
+  const challenge = await apiRequest<Options<PublicKeyCredentialRequestOptionsJSON>>(
+    base + '/options',
+    { ...options, json: { expectedRevision } },
+  )
+  const assertion = await getAssertion(challenge, signal)
+  selected()
+  await apiRequest(base + '/finish', { ...options, json: assertion, response: 'void' })
+}
 export const listPasskeys = (signal: AbortSignal) => apiRequest<Passkey[]>(path, { signal })
 export const renamePasskey = (id: string, name: string, signal: AbortSignal) =>
   apiRequest(path + '/' + id, { method: 'PATCH', json: { name }, signal, response: 'void' })

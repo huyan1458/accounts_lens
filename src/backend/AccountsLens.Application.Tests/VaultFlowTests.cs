@@ -40,7 +40,7 @@ public class VaultFlowTests
         var first = CreateSshKeyFixture();
         var second = CreateSshKeyFixture();
         const string accounts = "/api/v1/accounts";
-        var create = new { kind = "sshKey", displayName = "Workstation", sshKey = first.Pair };
+        var create = new { kind = "sshKey", displayName = "Workstation", sshKey = first.Pair, note = "办公设备" };
         await AssertErrorAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.BadRequest, "INVALID_REQUEST",
             new { create.kind, create.displayName, sshKey = new { publicKey = first.Pair.PublicKey } });
         await AssertErrorAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.BadRequest, "INVALID_REQUEST",
@@ -54,6 +54,7 @@ public class VaultFlowTests
         var summary = (await SendAsync(app, owner, HttpMethod.Get, accounts, HttpStatusCode.OK)).GetProperty("items")[0];
         Assert.Equal("sshKey", summary.GetProperty("kind").GetString());
         Assert.Equal(first.Fingerprint, summary.GetProperty("sshFingerprint").GetString());
+        Assert.Equal(create.note, summary.GetProperty("note").GetString());
         Assert.False(summary.TryGetProperty("provider", out _));
         Assert.False(summary.TryGetProperty("maskedLoginName", out _));
         Assert.DoesNotContain("ssh-rsa", summary.GetRawText());
@@ -76,7 +77,7 @@ public class VaultFlowTests
             HttpStatusCode.OK)).GetProperty("value").GetString());
         await AssertErrorAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.BadRequest, "INVALID_REQUEST",
             new { expectedRevision = 1, loginName = "website-only" });
-        var rotate = new { expectedRevision = 1, sshKey = second.Pair };
+        var rotate = new { expectedRevision = 1, sshKey = second.Pair, note = "已轮换" };
         await SendAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.OK, rotate, "ssh-rotate");
         await SendAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.OK, rotate, "ssh-rotate");
         await AssertErrorAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.Conflict,
@@ -85,6 +86,7 @@ public class VaultFlowTests
         Assert.Equal("replaced", current.GetProperty("change").GetString());
         var detail = await SendAsync(app, owner, HttpMethod.Get, account, HttpStatusCode.OK);
         Assert.Equal(second.Fingerprint, detail.GetProperty("sshFingerprint").GetString());
+        Assert.Equal(rotate.note, detail.GetProperty("note").GetString());
         Assert.True(second.Pair.PrivateKey == (await SendAsync(app, owner, HttpMethod.Post, VersionPath(account, current),
             HttpStatusCode.OK)).GetProperty("value").GetString());
         Assert.Equal(first.Pair.PublicKey, (await SendAsync(app, owner, HttpMethod.Get, initialPublic,
@@ -103,8 +105,56 @@ public class VaultFlowTests
             "VAULT_CREDENTIAL_NOT_FOUND");
         await AssertErrorAsync(app, owner, HttpMethod.Post, initialPrivate, HttpStatusCode.NotFound,
             "VAULT_CREDENTIAL_NOT_FOUND");
+        await SendAsync(app, secondSession, HttpMethod.Delete, account, HttpStatusCode.OK,
+            new { expectedRevision = 2, currentPassword = UserPassword });
+        await AssertErrorAsync(app, owner, HttpMethod.Get, account, HttpStatusCode.NotFound,
+            "VAULT_ACCOUNT_NOT_FOUND");
+        Assert.Equal(0L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_credential_versions"));
         Assert.DoesNotContain("PRIVATE KEY", app.Output);
         Assert.DoesNotContain(first.Pair.PublicKey.Trim(), app.Output);
+    }
+
+    [PostgresFact]
+    public async Task AccountNotesCanBeEditedAndClearedByTheOwnerWithoutAddingCredentialVersions()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (settings, _) = Settings();
+        await using var app = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
+        await app.WaitUntilListeningAsync();
+        await AddUserAsync(database, "owner@example.test");
+        await AddUserAsync(database, "other@example.test");
+        var owner = await LoginAsync(app, "owner@example.test");
+        var other = await LoginAsync(app, "other@example.test");
+        const string accounts = "/api/v1/accounts";
+        var created = await SendAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.Created,
+            new { provider = "github", displayName = "Work", loginName = LoginName, note = "  常用账号\r\n工作项目  " });
+        var path = $"{accounts}/{created.GetProperty("id").GetGuid()}";
+        var list = await SendAsync(app, owner, HttpMethod.Get, accounts, HttpStatusCode.OK);
+        Assert.Equal("常用账号\n工作项目", list.GetProperty("items")[0].GetProperty("note").GetString());
+
+        var change = new { expectedRevision = 1, note = new string('备', 1000) };
+        await AssertErrorAsync(app, other, HttpMethod.Get, path, HttpStatusCode.NotFound, "VAULT_ACCOUNT_NOT_FOUND");
+        await AssertErrorAsync(app, other, HttpMethod.Patch, path, HttpStatusCode.NotFound,
+            "VAULT_ACCOUNT_NOT_FOUND", change);
+        await AssertErrorAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.BadRequest,
+            "INVALID_REQUEST", new { change.expectedRevision, note = change.note + "注" });
+        await AssertErrorAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.BadRequest,
+            "INVALID_REQUEST", new { change.expectedRevision, note = "备注\0内容" });
+        var updated = await SendAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.OK, change);
+        Assert.Equal(2L, updated.GetProperty("revision").GetInt64());
+        await AssertErrorAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.Conflict,
+            "CONCURRENCY_CONFLICT", new { expectedRevision = 1, note = "" });
+
+        await SendAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.OK,
+            new { expectedRevision = 2, isStarred = true });
+        var detail = await SendAsync(app, owner, HttpMethod.Get, path, HttpStatusCode.OK);
+        Assert.Equal(change.note, detail.GetProperty("note").GetString());
+        await SendAsync(app, owner, HttpMethod.Patch, path, HttpStatusCode.OK,
+            new { expectedRevision = 3, note = "" });
+        detail = await SendAsync(app, owner, HttpMethod.Get, path, HttpStatusCode.OK);
+        Assert.False(detail.TryGetProperty("note", out _));
+        Assert.Single(await HistoryAsync(app, owner, path));
+        Assert.DoesNotContain("常用账号", app.Output);
     }
 
     [PostgresFact]
@@ -138,6 +188,83 @@ public class VaultFlowTests
             new { expectedRevision = 2, isStarred = false });
         Assert.False((await SendAsync(app, owner, HttpMethod.Get, path, HttpStatusCode.OK))
             .GetProperty("isStarred").GetBoolean());
+    }
+
+    [PostgresFact]
+    public async Task DeletingAnAccountRequiresItsOwnerToVerifyTheSitePasswordAndRemovesAllVersions()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (settings, _) = Settings();
+        await using var app = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
+        await app.WaitUntilListeningAsync();
+        await AddUserAsync(database, "owner@example.test");
+        await AddUserAsync(database, "other@example.test");
+        var owner = await LoginAsync(app, "owner@example.test");
+        var lockedSession = await LoginAsync(app, "owner@example.test");
+        var other = await LoginAsync(app, "other@example.test");
+        const string accounts = "/api/v1/accounts";
+        var create = new { provider = "github", displayName = "Work", loginName = LoginName, password = OldPassword,
+            totp = new { secret = FirstSeed } };
+        var deleted = await SendAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.Created, create, "create");
+        var account = $"{accounts}/{deleted.GetProperty("id").GetGuid()}";
+        var kept = await SendAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.Created,
+            new { create.provider, displayName = "Personal", create.loginName });
+        var keptAccount = $"{accounts}/{kept.GetProperty("id").GetGuid()}";
+        var keptVersion = VersionPath(keptAccount, Assert.Single(await HistoryAsync(app, owner, keptAccount)));
+        await SendAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.OK,
+            new { expectedRevision = 1, password = new { value = NewPassword } }, "update");
+        Assert.Equal(4, (await HistoryAsync(app, owner, account)).Length);
+
+        var delete = new { expectedRevision = 2, currentPassword = UserPassword };
+        await AssertErrorAsync(app, null, HttpMethod.Delete, account, HttpStatusCode.Unauthorized,
+            "AUTHENTICATION_REQUIRED", delete);
+        using (var request = new HttpRequestMessage(HttpMethod.Delete, account) { Content = JsonContent.Create(delete) })
+        {
+            request.Headers.Add("Cookie", owner);
+            request.Headers.Add("Origin", "https://foreign.example.test");
+            using var response = await app.Client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Contains("INVALID_ORIGIN", await response.Content.ReadAsStringAsync());
+        }
+        await AssertErrorAsync(app, other, HttpMethod.Delete, account, HttpStatusCode.NotFound,
+            "VAULT_ACCOUNT_NOT_FOUND", delete);
+        await AssertErrorAsync(app, owner, HttpMethod.Delete, account, HttpStatusCode.BadRequest,
+            "INVALID_REQUEST", new { delete.expectedRevision });
+        await AssertErrorAsync(app, owner, HttpMethod.Delete, account, HttpStatusCode.Conflict,
+            "CONCURRENCY_CONFLICT", new { expectedRevision = 1, delete.currentPassword });
+        await UnlockAsync(app, owner);
+        await AssertErrorAsync(app, owner, HttpMethod.Delete, account, HttpStatusCode.Forbidden,
+            "INVALID_CREDENTIALS", new { delete.expectedRevision, currentPassword = OldPassword });
+        Assert.Equal(4, (await HistoryAsync(app, owner, account)).Length);
+        Assert.Equal(2L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_write_receipts"));
+        Assert.Equal(1L, await database.ScalarAsync("""
+            SELECT COUNT(*) FROM security_events WHERE event_type = 'VAULT_ACCOUNT_DELETE_FAILED' AND result = 'DENIED'
+            """));
+
+        var first = SendRawAsync(app, lockedSession, HttpMethod.Delete, account, delete, "delete-key");
+        var concurrent = SendRawAsync(app, lockedSession, HttpMethod.Delete, account, delete, "delete-key");
+        await Task.WhenAll(first, concurrent);
+        using var firstResponse = await first;
+        using var concurrentResponse = await concurrent;
+        var statuses = new[] { firstResponse.StatusCode, concurrentResponse.StatusCode };
+        Assert.Single(statuses, status => status == HttpStatusCode.OK);
+        Assert.Single(statuses, status => status is HttpStatusCode.Conflict or HttpStatusCode.NotFound);
+        Assert.True(firstResponse.Headers.CacheControl?.NoStore);
+        Assert.True(concurrentResponse.Headers.CacheControl?.NoStore);
+        await AssertErrorAsync(app, lockedSession, HttpMethod.Delete, account, HttpStatusCode.NotFound,
+            "VAULT_ACCOUNT_NOT_FOUND", delete, "delete-key");
+        await AssertErrorAsync(app, owner, HttpMethod.Get, account + "/history", HttpStatusCode.NotFound,
+            "VAULT_ACCOUNT_NOT_FOUND");
+        await AssertErrorAsync(app, lockedSession, HttpMethod.Post, keptVersion, HttpStatusCode.Forbidden, "VAULT_LOCKED");
+        var remaining = await SendAsync(app, owner, HttpMethod.Get, accounts, HttpStatusCode.OK);
+        Assert.Equal(kept.GetProperty("id").GetGuid(), remaining.GetProperty("items")[0].GetProperty("id").GetGuid());
+        Assert.Equal(1, remaining.GetProperty("totalCount").GetInt32());
+        Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_credential_versions"));
+        Assert.Equal(0L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_write_receipts"));
+        Assert.Equal(1L, await database.ScalarAsync(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = 'VAULT_ACCOUNT_DELETED' AND resource_type = 'VaultAccount'"));
+        Assert.DoesNotContain(UserPassword, app.Output);
+        Assert.DoesNotContain(OldPassword, app.Output);
     }
 
     [PostgresFact]
@@ -280,6 +407,12 @@ public class VaultFlowTests
             Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
             Assert.Equal(TimeSpan.FromMinutes(1), limited.Headers.RetryAfter?.Delta);
         }
+        using (var limited = await SendRawAsync(app, secondSession, HttpMethod.Delete, account,
+                   new { expectedRevision = 4, currentPassword = UserPassword }))
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+            Assert.Equal(TimeSpan.FromMinutes(1), limited.Headers.RetryAfter?.Delta);
+        }
 
         await SendAsync(app, owner, HttpMethod.Post, "/api/v1/auth/logout", HttpStatusCode.OK);
         await AssertErrorAsync(app, owner, HttpMethod.Post, latestPath, HttpStatusCode.Unauthorized,
@@ -409,6 +542,7 @@ public class VaultFlowTests
         var migrated = await SendAsync(restarted, owner, HttpMethod.Get, account, HttpStatusCode.OK);
         Assert.Equal("website", migrated.GetProperty("kind").GetString());
         Assert.Equal(create.provider, migrated.GetProperty("provider").GetString());
+        Assert.False(migrated.TryGetProperty("note", out _));
         Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_accounts"));
         Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_write_receipts"));
         await AssertErrorAsync(restarted, owner, HttpMethod.Post, "/api/v1/accounts", HttpStatusCode.Conflict,
@@ -481,7 +615,7 @@ public class VaultFlowTests
     }
 
     [PostgresFact]
-    public async Task AuditFailureRollsBackCredentialUpdateAndHistoryDeletion()
+    public async Task AuditFailureRollsBackCredentialUpdateAndDeletions()
     {
         await using var database = await TestDatabase.CreateAsync();
         var (settings, _) = Settings();
@@ -502,13 +636,15 @@ public class VaultFlowTests
 
         await database.ScalarAsync("""
             ALTER TABLE audit_logs ADD CONSTRAINT ck_test_audit_failure
-            CHECK (action NOT IN ('VAULT_ACCOUNT_UPDATED', 'VAULT_HISTORY_PURGED')) NOT VALID
+            CHECK (action NOT IN ('VAULT_ACCOUNT_UPDATED', 'VAULT_HISTORY_PURGED', 'VAULT_ACCOUNT_DELETED')) NOT VALID
             """);
 
         await AssertErrorAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.InternalServerError,
             "INTERNAL_ERROR", update, "update-once");
         await AssertErrorAsync(app, owner, HttpMethod.Delete, purge, HttpStatusCode.InternalServerError,
             "INTERNAL_ERROR", key: "purge-once");
+        await AssertErrorAsync(app, owner, HttpMethod.Delete, account, HttpStatusCode.InternalServerError,
+            "INTERNAL_ERROR", new { expectedRevision = 2, currentPassword = UserPassword });
 
         Assert.Equal(0L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_write_receipts"));
         Assert.Equal(3, (await HistoryAsync(app, owner, account)).Length);
@@ -713,7 +849,7 @@ public class VaultFlowTests
         return json.TryGetProperty("data", out var data) ? data : default;
     }
 
-    private static async Task AssertErrorAsync(ApplicationProcess app, string cookie, HttpMethod method, string path,
+    private static async Task AssertErrorAsync(ApplicationProcess app, string? cookie, HttpMethod method, string path,
         HttpStatusCode status, string code, object? body = null, string? key = null)
     {
         using var response = await SendRawAsync(app, cookie, method, path, body, key);

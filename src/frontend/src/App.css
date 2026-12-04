@@ -422,10 +422,6 @@ article div:first-child {
 .gold.ant-btn {
   color: var(--warn);
 }
-.filled {
-  font-size: 21px;
-  line-height: 1;
-}
 article .ant-btn {
   margin-right: -8px;
 }
@@ -658,6 +654,16 @@ article div:last-child {
 }
 .ant-drawer-content {
   background: var(--bg);
+}
+.add-account-drawer {
+  --add-account-drawer-width: 520px;
+}
+.add-account-drawer .ant-drawer-title {
+  font-family: var(--font-mono);
+}
+.add-account-drawer .ant-drawer-footer {
+  padding-block-end: calc(8px + env(safe-area-inset-bottom, 0px));
+  text-align: end;
 }
 .ant-descriptions-item-label {
   color: var(--dim);
@@ -945,6 +951,9 @@ p.profile-activity-note {
   }
 }
 @media (max-width: 767px) {
+  .add-account-drawer {
+    --add-account-drawer-width: 100%;
+  }
   .profile-dialog-container {
     height: calc(100dvh - 24px);
   }

@@ -10,6 +10,9 @@ internal static class VaultValidation
 
     public static bool IsPrintable(string? value) =>
         !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
+
+    public static bool IsNoteText(string? value) =>
+        value is null || value.All(character => !char.IsControl(character) || character is '\r' or '\n' or '\t');
 }
 
 internal sealed class CreateVaultAccountValidator : AbstractValidator<CreateVaultAccount>
@@ -18,6 +21,9 @@ internal sealed class CreateVaultAccountValidator : AbstractValidator<CreateVaul
     {
         RuleFor(request => request.DisplayName).Must(VaultValidation.IsPrintable).MaximumLength(120)
             .WithMessage("请输入有效的显示名称");
+        RuleFor(request => request.Note)
+            .MaximumLength(1000).WithMessage("备注不能超过 1000 个字符")
+            .Must(VaultValidation.IsNoteText).WithMessage("备注包含无效字符");
         RuleFor(request => request.Kind).IsInEnum();
         When(request => request.Kind == VaultAccountKind.Website, () =>
         {
@@ -50,6 +56,9 @@ internal sealed class UpdateVaultAccountValidator : AbstractValidator<UpdateVaul
             .When(request => request.Provider is not null);
         RuleFor(request => request.DisplayName).Must(VaultValidation.IsPrintable).MaximumLength(120)
             .WithMessage("请输入有效的显示名称").When(request => request.DisplayName is not null);
+        RuleFor(request => request.Note)
+            .MaximumLength(1000).WithMessage("备注不能超过 1000 个字符")
+            .Must(VaultValidation.IsNoteText).WithMessage("备注包含无效字符");
         RuleFor(request => request.LoginName).Must(VaultValidation.IsPrintable).MaximumLength(320)
             .WithMessage("请输入有效的登录名").When(request => request.LoginName is not null);
         RuleFor(request => request.Password!.Value).Length(1, 4096)
@@ -59,7 +68,7 @@ internal sealed class UpdateVaultAccountValidator : AbstractValidator<UpdateVaul
         RuleFor(request => request.SshKey!).SetValidator(new SshKeyPairValidator());
         RuleFor(request => request).Must(request => request.Provider is not null || request.DisplayName is not null ||
             request.LoginName is not null || request.Password is not null || request.Totp is not null ||
-            request.IsStarred is not null || request.SshKey is not null)
+            request.IsStarred is not null || request.SshKey is not null || request.Note is not null)
             .OverridePropertyName("changes").WithMessage("请提交至少一项修改");
     }
 }
@@ -86,6 +95,22 @@ internal sealed class TotpCredentialValidator : AbstractValidator<TotpCredential
             .WithMessage("验证码位数必须是 6 或 8");
         RuleFor(credential => credential.PeriodSeconds).InclusiveBetween(15, 120);
     }
+}
+
+internal sealed class DeleteVaultAccountValidator : AbstractValidator<DeleteVaultAccount>
+{
+    public DeleteVaultAccountValidator()
+    {
+        RuleFor(request => request.ExpectedRevision).GreaterThan(0);
+        RuleFor(request => request.CurrentPassword)
+            .Must(password => !string.IsNullOrEmpty(password) && password.Length <= 4096)
+            .WithMessage("请输入本站登录密码");
+    }
+}
+
+internal sealed class StartVaultAccountDeletionValidator : AbstractValidator<StartVaultAccountDeletion>
+{
+    public StartVaultAccountDeletionValidator() => RuleFor(request => request.ExpectedRevision).GreaterThan(0);
 }
 
 internal sealed class UnlockVaultValidator : AbstractValidator<UnlockVault>

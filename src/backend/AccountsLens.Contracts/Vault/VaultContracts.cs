@@ -41,7 +41,7 @@ public sealed record SshKeyPair(string PublicKey, string PrivateKey)
 
 public sealed record CreateVaultAccount(string? Provider, string DisplayName, string? LoginName,
     string? Password = null, TotpCredential? Totp = null, VaultAccountKind Kind = VaultAccountKind.Website,
-    SshKeyPair? SshKey = null)
+    SshKeyPair? SshKey = null, string? Note = null)
 {
     public override string ToString() => nameof(CreateVaultAccount);
 }
@@ -55,10 +55,17 @@ public sealed record TotpUpdate(TotpCredential? Value);
 
 public sealed record UpdateVaultAccount(long ExpectedRevision, string? Provider = null,
     string? DisplayName = null, string? LoginName = null, PasswordUpdate? Password = null, TotpUpdate? Totp = null,
-    bool? IsStarred = null, SshKeyPair? SshKey = null)
+    bool? IsStarred = null, SshKeyPair? SshKey = null, string? Note = null)
 {
     public override string ToString() => nameof(UpdateVaultAccount);
 }
+
+public sealed record DeleteVaultAccount(long ExpectedRevision, string CurrentPassword)
+{
+    public override string ToString() => nameof(DeleteVaultAccount);
+}
+
+public sealed record StartVaultAccountDeletion(long ExpectedRevision);
 
 public sealed record UnlockVault(string Password)
 {
@@ -71,7 +78,10 @@ public sealed record VaultAccountReceipt(Guid Id, long Revision);
 
 public sealed record VaultAccountSummary(Guid Id, string? Provider, string DisplayName, string? MaskedLoginName,
     bool HasPassword, bool HasTotp, bool IsStarred, long Revision, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
-    VaultAccountKind Kind, string? SshFingerprint);
+    VaultAccountKind Kind, string? SshFingerprint, string? Note = null)
+{
+    public override string ToString() => nameof(VaultAccountSummary);
+}
 
 public sealed record VaultHistoryEntry(Guid Id, CredentialKind Kind, CredentialChange Change, long Revision,
     DateTimeOffset ChangedAt, Guid ChangedByUserId, bool IsCurrent);

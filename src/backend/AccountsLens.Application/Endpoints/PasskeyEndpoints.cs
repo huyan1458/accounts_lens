@@ -1,11 +1,9 @@
-using System.Net;
 using AccountsLens.Application.Api;
 using AccountsLens.Application.Auth;
 using AccountsLens.Application.Extensions;
 using AccountsLens.Application.Idempotency;
 using AccountsLens.Application.Options;
 using AccountsLens.Application.Services;
-using AccountsLens.Contracts;
 using AccountsLens.Contracts.Auth;
 using Microsoft.Extensions.Options;
 
@@ -17,20 +15,7 @@ internal static class PasskeyEndpoints
     {
         var group = version.MapGroup("/auth/passkeys").WithTags("Passkeys")
             .WithMetadata(new IdempotencyMiddleware.Bypass(), new SensitiveResponse()).RequireAuthorization();
-        group.AddEndpointFilter(async (context, next) =>
-        {
-            var http = context.HttpContext;
-            var site = http.RequestServices.GetRequiredService<PasskeySite>();
-            if (!HttpMethods.IsGet(http.Request.Method) &&
-                (site.Origin == null || http.Request.Headers.Origin.ToString() != site.Origin))
-                throw new ApiException(HttpStatusCode.Forbidden, ErrorCode.InvalidOrigin, "通行密钥未启用或来源不匹配");
-            try { return await next(context); }
-            catch (ApiException ex) when (ex.Status == HttpStatusCode.TooManyRequests)
-            {
-                http.Response.Headers.RetryAfter = "60";
-                throw;
-            }
-        });
+        group.AddEndpointFilter<PasskeyRequestFilter>();
         group.MapGet("/status", (PasskeySite site) => ApiResults.Ok(new { enabled = site.Provider != null }))
             .AllowAnonymous();
         group.MapGet("/", async (PasskeyService service, CancellationToken ct) =>

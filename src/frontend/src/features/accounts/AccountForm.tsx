@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import {
   Alert,
   Radio,
   AutoComplete,
   Button,
+  Drawer,
   Form,
   Input,
   InputNumber,
@@ -29,7 +30,11 @@ import {
 import { platformName } from '@/features/accounts/platforms'
 
 type Mode = 'keep' | 'replace' | 'remove'
-type FormValues = Partial<WebsiteFields> & { displayName: string; sshKey?: SshKeyPair }
+type FormValues = Partial<WebsiteFields> & {
+  displayName: string
+  note?: string
+  sshKey?: SshKeyPair
+}
 
 function choices(exists: boolean) {
   return [
@@ -43,17 +48,22 @@ export function AccountForm({
   providers,
   initial,
   initialKind = VaultAccountKind.Website,
+  open = true,
   close,
+  afterClose,
   saved,
 }: {
   account?: Account
   providers: string[]
   initial?: string
   initialKind?: VaultAccountKind
+  open?: boolean
   close: () => void
+  afterClose?: () => void
   saved: () => void
 }) {
   const [form] = Form.useForm<FormValues>()
+  const formId = useId()
   const client = useQueryClient()
   const [kind, setKind] = useState(account?.kind ?? initialKind)
   const [replaceSsh, setReplaceSsh] = useState(false)
@@ -66,6 +76,8 @@ export function AccountForm({
   function changes(account: Account, values: FormValues): AccountChanges {
     const patch: AccountChanges = { expectedRevision: account.revision }
     if (values.displayName.trim() !== account.displayName) patch.displayName = values.displayName
+    const note = values.note ?? ''
+    if (note !== (account.note ?? '')) patch.note = note
     if (isSsh) {
       if (replaceSsh) patch.sshKey = values.sshKey
       return patch
@@ -88,14 +100,16 @@ export function AccountForm({
           (key.current ??= crypto.randomUUID()),
         )
       const requestKey = (key.current ??= crypto.randomUUID())
+      const note = values.note || undefined
       if (isSsh)
         return createAccount(
-          { kind, displayName: values.displayName, sshKey: values.sshKey! },
+          { kind, displayName: values.displayName, note, sshKey: values.sshKey! },
           requestKey,
         )
       return createAccount(
         {
           displayName: values.displayName,
+          note,
           provider: values.provider!,
           loginName: values.loginName!,
           password: values.password || undefined,
@@ -116,6 +130,7 @@ export function AccountForm({
   const conflict =
     submit.error instanceof AppError && submit.error.code === ErrorCode.ConcurrencyConflict
   function finish(values: FormValues) {
+    if (submit.isPending || !open) return
     if (account) {
       const patch = changes(account, values)
       if (Object.keys(patch).length === 1) {
@@ -129,6 +144,31 @@ export function AccountForm({
     }
     submit.mutate()
   }
+  const saveButton = (
+    <Button
+      type="primary"
+      htmlType="submit"
+      form={formId}
+      loading={submit.isPending}
+      disabled={!open}
+    >
+      <Prompt />
+      {isSsh ? '保存 SSH 密钥' : '保存账号'}
+    </Button>
+  )
+  const Panel = account ? Modal : Drawer
+  const panelProps = account
+    ? { onCancel: close, mask: { closable: !submit.isPending } }
+    : {
+        onClose: close,
+        afterOpenChange: (visible: boolean) => {
+          if (!visible && !open) afterClose?.()
+        },
+        mask: { closable: false },
+        placement: 'right' as const,
+        rootClassName: 'add-account-drawer',
+        size: 'var(--add-account-drawer-width)',
+      }
   return (
     <>
       <Modal
@@ -146,24 +186,35 @@ export function AccountForm({
         {passwordMode === 'remove' && <p>将移除当前密码。</p>}
         {otpMode === 'remove' && <p>将移除当前双重验证配置。</p>}
       </Modal>
-      <Modal
-        open
+      <Panel
+        {...panelProps}
+        open={open}
         title={
           isSsh ? (account ? '编辑 SSH 密钥' : '添加 SSH 密钥') : account ? '编辑账号' : '添加账号'
         }
-        footer={null}
-        onCancel={close}
+        footer={
+          account ? null : (
+            <Space>
+              <Button onClick={close} disabled={submit.isPending || !open}>
+                取消
+              </Button>
+              {saveButton}
+            </Space>
+          )
+        }
         closable={!submit.isPending}
-        mask={{ closable: !submit.isPending }}
-        keyboard={!submit.isPending}
+        keyboard={!submit.isPending && open}
       >
         <Form
+          id={formId}
           form={form}
           layout="vertical"
-          disabled={submit.isPending}
+          disabled={submit.isPending || !open}
+          scrollToFirstError={!account && { focus: true }}
           initialValues={{
             provider: account?.provider ?? initial,
             displayName: account?.displayName,
+            note: account?.note,
           }}
           onValuesChange={changed}
           onFinish={finish}
@@ -399,12 +450,12 @@ export function AccountForm({
               )}
             </>
           )}
-          <Button type="primary" htmlType="submit" loading={submit.isPending}>
-            <Prompt />
-            {isSsh ? '保存 SSH 密钥' : '保存账号'}
-          </Button>
+          <Form.Item label="备注（选填）" name="note">
+            <Input.TextArea rows={3} maxLength={1000} />
+          </Form.Item>
+          {account && saveButton}
         </Form>
-      </Modal>
+      </Panel>
     </>
   )
 }

@@ -18,6 +18,7 @@ internal sealed class VaultAccountConfiguration : IEntityTypeConfiguration<Vault
             .HasDefaultValue(VaultAccountKind.Website);
         builder.Property(account => account.Provider).HasMaxLength(48);
         builder.Property(account => account.DisplayName).HasMaxLength(120).IsRequired();
+        builder.Property(account => account.Note).HasMaxLength(1000);
         builder.Property(account => account.MaskedLoginName).HasMaxLength(16);
         builder.Property(account => account.SshFingerprint).HasMaxLength(50);
         builder.Property(account => account.IsStarred).HasDefaultValue(false);

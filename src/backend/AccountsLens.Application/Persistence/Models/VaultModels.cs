@@ -9,6 +9,7 @@ internal sealed class VaultAccount
     public VaultAccountKind Kind { get; init; }
     public string? Provider { get; set; }
     public string DisplayName { get; set; } = null!;
+    public string? Note { get; set; }
     public string? MaskedLoginName { get; set; }
     public string? SshFingerprint { get; set; }
     public bool IsStarred { get; set; }

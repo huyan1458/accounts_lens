@@ -13,7 +13,7 @@ internal sealed class VaultRepository(AccountsLensDbContext database)
     private static readonly Expression<Func<VaultAccount, VaultAccountSummary>> Summary = account =>
         new VaultAccountSummary(account.Id, account.Provider, account.DisplayName, account.MaskedLoginName,
             account.HasPassword, account.HasTotp, account.IsStarred, account.Revision, account.CreatedAt,
-            account.UpdatedAt, account.Kind, account.SshFingerprint);
+            account.UpdatedAt, account.Kind, account.SshFingerprint, account.Note);
 
     private DbSet<VaultAccount> Accounts => database.Set<VaultAccount>();
     private DbSet<VaultCredentialVersion> Versions => database.Set<VaultCredentialVersion>();
@@ -124,6 +124,8 @@ internal sealed class VaultRepository(AccountsLensDbContext database)
     }
 
     public void Add(VaultAccount account) => Accounts.Add(account);
+
+    public void Remove(VaultAccount account) => Accounts.Remove(account);
 
     public void Add(VaultCredentialVersion version) => Versions.Add(version);
 

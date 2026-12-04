@@ -11,6 +11,7 @@ export interface Account {
   kind?: VaultAccountKind
   provider?: string
   displayName: string
+  note?: string
   maskedLoginName?: string
   sshFingerprint?: string
   isStarred: boolean
@@ -30,9 +31,10 @@ export interface WebsiteFields {
   password?: string
   totp?: { secret: string; algorithm: TotpAlgorithm; digits: number; periodSeconds: number }
 }
-export type NewAccount =
-  | (WebsiteFields & { displayName: string; kind?: typeof VaultAccountKind.Website })
-  | { displayName: string; kind: typeof VaultAccountKind.SshKey; sshKey: SshKeyPair }
+export type NewAccount = { displayName: string; note?: string } & (
+  | (WebsiteFields & { kind?: typeof VaultAccountKind.Website })
+  | { kind: typeof VaultAccountKind.SshKey; sshKey: SshKeyPair }
+)
 const path = '/api/v1/accounts'
 export async function listAccounts(signal: AbortSignal) {
   const accounts = new Map<string, Account>()
@@ -60,6 +62,7 @@ export interface AccountChanges {
   expectedRevision: number
   provider?: string
   displayName?: string
+  note?: string
   loginName?: string
   isStarred?: boolean
   password?: { value: string | null }
@@ -80,7 +83,7 @@ export interface Credential {
   value?: string
   totp?: WebsiteFields['totp']
 }
-function accountPath(id: string) {
+export function accountPath(id: string) {
   return path + '/' + encodeURIComponent(id)
 }
 export function updateAccount(id: string, json: AccountChanges, key: string) {
@@ -88,6 +91,14 @@ export function updateAccount(id: string, json: AccountChanges, key: string) {
     method: 'PATCH',
     json,
     headers: { 'Idempotency-Key': key },
+  })
+}
+export function deleteAccount(id: string, expectedRevision: number, currentPassword: string) {
+  return apiRequest(accountPath(id), {
+    method: 'DELETE',
+    json: { expectedRevision, currentPassword },
+    cache: 'no-store',
+    response: 'void',
   })
 }
 export function history(id: string, page: number, currentOnly: boolean, signal: AbortSignal) {

@@ -20,11 +20,15 @@ internal sealed class VaultUnlockService(ICacheRepository cache, ICurrentUser cu
 
     public async Task<VaultUnlockResult> UnlockAsync(UnlockVault request, CancellationToken cancellationToken)
     {
-        var userId = currentUser.UserId!.Value;
-        await CheckLimitAsync();
-        var hash = await repository.FindPasswordHashAsync(userId, cancellationToken);
-        var valid = PasswordHasher.Verify(request.Password, hash ?? PasswordHasher.DummyHash) && hash is not null;
+        var valid = await VerifyPasswordAsync(request.Password, cancellationToken);
         return await CompleteAsync(valid, "本站登录密码错误", cancellationToken);
+    }
+
+    public async Task<bool> VerifyPasswordAsync(string password, CancellationToken cancellationToken)
+    {
+        await CheckLimitAsync();
+        var hash = await repository.FindPasswordHashAsync(currentUser.UserId!.Value, cancellationToken);
+        return PasswordHasher.Verify(password, hash ?? PasswordHasher.DummyHash) && hash is not null;
     }
 
     internal async Task CheckLimitAsync()

@@ -36,6 +36,7 @@ import { logos, platformName, presets } from '@/features/accounts/platforms'
 import { AccountForm } from '@/features/accounts/AccountForm'
 import { useStars } from '@/features/accounts/useStars'
 import { AccountDetail } from '@/features/accounts/AccountDetail'
+import { DeleteAccountDialog } from '@/features/accounts/DeleteAccountDialog'
 import { CredentialDialog } from '@/features/accounts/CredentialDialog'
 import { accountPaths } from '@/features/accounts/paths'
 import { VaultAccountKind } from '@/generated/enums.generated'
@@ -134,6 +135,7 @@ export function Accounts() {
   const outdated = rows.some((row) => typeof row.isStarred !== 'boolean')
   const { toggle, migration } = useStars(user.id, outdated ? undefined : list.data)
   const [editing, setEditing] = useState<Account | null>(null)
+  const [deleting, setDeleting] = useState<Account | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   function openDetail(id: string, history = false) {
     setHistoryOpen(history)
@@ -156,7 +158,7 @@ export function Accounts() {
   const [menu, setMenu] = useState(false)
   const [detail, setDetail] = useState<string | null>(null)
   const [codeAccount, setCodeAccount] = useState<string | null>(null)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<'open' | 'closing' | null>(null)
   function resetFilters() {
     setPage(1)
     setQuery('')
@@ -285,7 +287,7 @@ export function Accounts() {
       aria-label={a.displayName + ' 星标'}
       aria-pressed={a.isStarred}
       className={a.isStarred ? 'gold' : 'muted'}
-      icon={a.isStarred ? <span className="filled">★</span> : <Icon name="star" />}
+      icon={<Icon name={a.isStarred ? 'star-filled' : 'star'} />}
       disabled={starDisabled}
       loading={starSaving(a)}
       onClick={() => toggle.mutate(a)}
@@ -322,6 +324,15 @@ export function Accounts() {
         onClick: () => toggle.mutate(a),
       })
     }
+    items.push(
+      { type: 'divider' },
+      {
+        key: 'delete',
+        danger: true,
+        label: a.kind === VaultAccountKind.SshKey ? '删除 SSH 密钥' : '删除账号',
+        onClick: () => setDeleting(a),
+      },
+    )
     return <AccountActions name={a.displayName} items={items} />
   }
   return (
@@ -359,9 +370,10 @@ export function Accounts() {
           </h1>
           <Button
             type="primary"
+            aria-label={isSsh ? '添加 SSH 密钥' : '添加账号'}
             icon={<Icon name="plus" />}
-            onClick={() => setAdding(true)}
-          ></Button>
+            onClick={() => setAdding('open')}
+          />
         </header>
         <div className="tools">
           <Input
@@ -431,7 +443,7 @@ export function Accounts() {
           <Skeleton active />
         ) : !list.data ? null : !rows.length ? (
           <Empty description="还没有账号">
-            <Button onClick={() => setAdding(true)}>添加第一个账号</Button>
+            <Button onClick={() => setAdding('open')}>添加第一个账号</Button>
           </Empty>
         ) : !visible.length ? (
           <Empty description="没有匹配的账号">
@@ -529,14 +541,38 @@ export function Accounts() {
           }}
         />
       )}
+      {deleting && (
+        <DeleteAccountDialog
+          account={deleting}
+          close={() => setDeleting(null)}
+          refresh={() => {
+            setDeleting(null)
+            void client.invalidateQueries({ queryKey: ['account', deleting.id] })
+            void client.invalidateQueries({ queryKey: listKey })
+          }}
+          deleted={() => {
+            setDeleting(null)
+            client.removeQueries({ queryKey: ['account', deleting.id] })
+            client.setQueryData<Account[]>(listKey, (accounts) =>
+              accounts?.filter((account) => account.id !== deleting.id),
+            )
+            void client.invalidateQueries({ queryKey: listKey })
+            void message.success(
+              deleting.kind === VaultAccountKind.SshKey ? 'SSH 密钥已删除' : '账号已删除',
+            )
+          }}
+        />
+      )}
       {adding && (
         <AccountForm
+          open={adding === 'open'}
           providers={providers}
           initialKind={isSsh ? VaultAccountKind.SshKey : undefined}
           initial={provider && counts.has(provider) ? provider : undefined}
-          close={() => setAdding(false)}
+          close={() => setAdding('closing')}
+          afterClose={() => setAdding(null)}
           saved={() => {
-            setAdding(false)
+            setAdding('closing')
             if (isSsh) resetFilters()
             else showAll()
             setSort('recent')
