@@ -8,6 +8,7 @@ import {
   Modal,
   Pagination,
   Skeleton,
+  Space,
   Tag,
   Tabs,
 } from 'antd'
@@ -16,7 +17,7 @@ import { QueryError } from '@/components/QueryError'
 import { Divider } from '@/components/Terminal'
 import { getAccount, history, type Account, type Version } from '@/lib/api/accounts'
 import { platformName } from '@/features/accounts/platforms'
-import { VersionDialog, type VersionAction } from '@/features/accounts/VersionDialog'
+import { CredentialDialog, type CredentialAction } from '@/features/accounts/CredentialDialog'
 import { kindLabel, changeLabel } from '@/features/accounts/versions'
 
 export function AccountDetail({
@@ -32,7 +33,7 @@ export function AccountDetail({
 }) {
   const [current, setCurrent] = useState(!historyOpen)
   const [page, setPage] = useState(1)
-  const [action, setAction] = useState<VersionAction | null>(null)
+  const [action, setAction] = useState<CredentialAction | null>(null)
   const client = useQueryClient()
   const { message } = App.useApp()
   const query = useQuery({
@@ -102,7 +103,19 @@ export function AccountDetail({
               { label: '账号类型', children: platformName(a.provider) },
               { label: '登录名', children: a.maskedLoginName },
               { label: '密码', children: a.hasPassword ? '已设置' : '未设置' },
-              { label: '双重验证', children: a.hasTotp ? '已启用' : '未启用' },
+              {
+                label: '双重验证',
+                children: a.hasTotp ? (
+                  <Space>
+                    已启用
+                    <Button type="link" size="small" onClick={() => setAction({ type: 'code' })}>
+                      查看验证码
+                    </Button>
+                  </Space>
+                ) : (
+                  '未启用'
+                ),
+              },
               { label: '创建时间', children: new Date(a.createdAt).toLocaleString('zh-CN') },
               { label: '更新时间', children: new Date(a.updatedAt).toLocaleString('zh-CN') },
             ]}
@@ -149,7 +162,7 @@ export function AccountDetail({
         </>
       )}
       {action && (
-        <VersionDialog id={id} action={action} close={() => setAction(null)} purged={purged} />
+        <CredentialDialog id={id} action={action} close={() => setAction(null)} purged={purged} />
       )}
     </Modal>
   )

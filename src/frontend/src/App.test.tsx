@@ -286,3 +286,80 @@ it('protects the current removal marker, unlocks one old version and confirms pu
   await waitFor(() => expect(screen.queryByText('密码 · 第 1 版')).toBeNull())
   expect(deleted).toBe(true)
 })
+
+it('unlocks a saved TOTP in account details, copies leading zeroes and refreshes on expiry', async () => {
+  const account = { ...item, hasTotp: true, createdAt: item.updatedAt }
+  let requests = 0
+  let unlocked = false
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/one')) return ok(account)
+    if (path.includes('/history')) return ok({ items: [], totalCount: 0, pageSize: 8 })
+    if (path.endsWith('/unlock')) {
+      expect(JSON.parse(String(init.body))).toEqual({ password: 'site-password' })
+      unlocked = true
+      return ok({})
+    }
+    if (path === '/api/v1/accounts/one/totp/code') {
+      expect(init.method).toBe('POST')
+      expect(init.body).toBeUndefined()
+      expect(init.cache).toBe('no-store')
+      requests++
+      if (!unlocked) {
+        return Response.json(
+          { succeed: false, code: 'VAULT_LOCKED', message: '请验证' },
+          { status: 403 },
+        )
+      }
+      return ok({
+        code: requests === 2 ? '001234' : '00234567',
+        expiresAt: new Date(Date.now() + (requests === 2 ? 1500 : 30_000)).toISOString(),
+      })
+    }
+    expect(path).toBe('/api/v1/accounts?page=1&pageSize=100')
+    return list([account])
+  })
+
+  renderApp()
+  fireEvent.click(await screen.findByText(account.displayName))
+  await screen.findByRole('button', { name: '查看验证码' })
+  expect(requests).toBe(0)
+  click('查看验证码')
+  await screen.findByLabelText('本站登录密码')
+  fill('本站登录密码', 'site-password')
+  click('验证并生成')
+  await screen.findByText('001234')
+  expect(screen.getByText(/剩余 \d+ 秒/)).toBeTruthy()
+  click('复制验证码')
+  expect(writeText).toHaveBeenCalledWith('001234')
+
+  await screen.findByText('00234567', {}, { timeout: 4000 })
+  expect(screen.queryByText('001234')).toBeNull()
+  expect(requests).toBe(3)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(screen.queryByText('00234567')).toBeNull()
+})
+
+it('offers TOTP only for configured accounts and dismisses it when the session expires', async () => {
+  const account = { ...item, id: 'two', displayName: '带验证器', hasTotp: true }
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path === '/api/v1/accounts/two/totp/code') return denied()
+    return list([item, account])
+  })
+
+  renderApp()
+  await screen.findByText(item.displayName)
+  click('工作邮箱 更多操作')
+  await screen.findByRole('menuitem', { name: '查看详情' })
+  expect(screen.queryByRole('menuitem', { name: '查看验证码' })).toBeNull()
+  fireEvent.click(screen.getByRole('heading', { name: '全部账号' }))
+  fireEvent.click(screen.getByRole('radio', { name: '表格' }))
+  click('带验证器 更多操作')
+  fireEvent.click(await screen.findByRole('menuitem', { name: '查看验证码' }))
+  await screen.findByText('欢迎回来')
+  expect(screen.queryByRole('dialog', { name: '动态验证码' })).toBeNull()
+})

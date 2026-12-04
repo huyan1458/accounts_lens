@@ -102,6 +102,13 @@ export function reveal(id: string, version: string, signal: AbortSignal) {
     { method: 'POST', signal, cache: 'no-store' },
   )
 }
+export function getTotpCode(id: string, signal: AbortSignal) {
+  return apiRequest<{ code: string; expiresAt: string }>(accountPath(id) + '/totp/code', {
+    method: 'POST',
+    signal,
+    cache: 'no-store',
+  })
+}
 export function purge(id: string, version: string, key: string, signal: AbortSignal) {
   return apiRequest(accountPath(id) + '/history/' + encodeURIComponent(version), {
     method: 'DELETE',

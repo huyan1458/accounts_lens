@@ -5,28 +5,38 @@ import { QueryError } from '@/components/QueryError'
 import { Divider, Prompt } from '@/components/Terminal'
 import { AppError } from '@/lib/api/app-error'
 import { ErrorCode } from '@/generated/error-codes.generated'
-import { purge, reveal, unlock, type Credential, type Version } from '@/lib/api/accounts'
+import {
+  getTotpCode,
+  purge,
+  reveal,
+  unlock,
+  type Credential,
+  type Version,
+} from '@/lib/api/accounts'
+import { TotpCode } from '@/features/accounts/TotpCode'
 import { kindLabel } from '@/features/accounts/versions'
 
-export type VersionAction = { type: 'show' | 'purge'; version: Version }
+export type CredentialAction = { type: 'show' | 'purge'; version: Version } | { type: 'code' }
 
-export function VersionDialog({
+export function CredentialDialog({
   id,
   action,
   close,
   purged,
 }: {
   id: string
-  action: VersionAction
+  action: CredentialAction
   close: () => void
-  purged: () => void
+  purged?: () => void
 }) {
-  const deleting = action.type === 'purge'
-  const { version } = action
+  const { type } = action
+  const deleting = type === 'purge'
+  const generating = type === 'code'
   const [locked, setLocked] = useState(false)
   const [value, setValue] = useState<Credential | null>(null)
+  const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null)
   const [form] = Form.useForm<{ password: string }>()
-  const [key] = useState(() => crypto.randomUUID())
+  const key = useRef<string | null>(null)
   const active = useRef<AbortController | null>(null)
   const request = useMutation({
     gcTime: 0,
@@ -40,16 +50,34 @@ export function VersionDialog({
           const password = form.getFieldValue('password')
           form.resetFields()
           await unlock(password, signal)
+          if (signal.aborted) return
           setLocked(false)
         }
-        if (deleting) {
-          await purge(id, version.id, key, signal)
-          if (!signal.aborted) purged()
+        if (type === 'code') {
+          const result = await getTotpCode(id, signal)
+          if (signal.aborted || document.hidden) return
+          const expiresAt = Date.parse(result?.expiresAt)
+          if (
+            typeof result?.code !== 'string' ||
+            !/^(?:\d{6}|\d{8})$/.test(result.code) ||
+            !Number.isFinite(expiresAt)
+          ) {
+            throw new AppError('protocol', '验证码响应格式异常，请重试')
+          }
+          if (expiresAt <= Date.now()) {
+            throw new AppError('protocol', '收到的验证码已过期，请重试并检查设备时间')
+          }
+          setCode({ code: result.code, expiresAt })
+        } else if (type === 'purge') {
+          key.current ??= crypto.randomUUID()
+          await purge(id, action.version.id, key.current, signal)
+          if (!signal.aborted) purged?.()
         } else {
-          const result = await reveal(id, version.id, signal)
+          const result = await reveal(id, action.version.id, signal)
           if (!signal.aborted && !document.hidden) setValue(result)
         }
       } catch (error) {
+        if (signal.aborted) return
         if (error instanceof AppError && error.code === ErrorCode.VaultLocked) {
           setLocked(true)
           return
@@ -60,6 +88,10 @@ export function VersionDialog({
   })
   const start = useEffectEvent(() => request.mutate())
   const dismiss = useEffectEvent(() => close())
+  function refresh() {
+    setCode(null)
+    request.mutate()
+  }
   useEffect(() => {
     const controller = new AbortController()
     active.current = controller
@@ -89,7 +121,13 @@ export function VersionDialog({
     <Modal
       open
       title={
-        (deleting ? '清除' : '查看') + kindLabel[version.kind] + ' · 第 ' + version.revision + ' 版'
+        type === 'code'
+          ? '动态验证码'
+          : (deleting ? '清除' : '查看') +
+            kindLabel[action.version.kind] +
+            ' · 第 ' +
+            action.version.revision +
+            ' 版'
       }
       footer={null}
       onCancel={close}
@@ -113,7 +151,7 @@ export function VersionDialog({
           </Form.Item>
           <Button type="primary" danger={deleting} loading={request.isPending} htmlType="submit">
             <Prompt />
-            {deleting ? '验证并清除' : '验证并查看'}
+            {deleting ? '验证并清除' : generating ? '验证并生成' : '验证并查看'}
           </Button>
         </Form>
       ) : deleting ? (
@@ -121,6 +159,8 @@ export function VersionDialog({
           <Prompt />
           确认清除
         </Button>
+      ) : code ? (
+        <TotpCode code={code.code} expiresAt={code.expiresAt} refresh={refresh} />
       ) : value ? (
         <div>
           <Divider>明文</Divider>

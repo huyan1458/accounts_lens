@@ -34,6 +34,7 @@ import { logos, platformName, presets } from '@/features/accounts/platforms'
 import { AccountForm } from '@/features/accounts/AccountForm'
 import { useStars } from '@/features/accounts/useStars'
 import { AccountDetail } from '@/features/accounts/AccountDetail'
+import { CredentialDialog } from '@/features/accounts/CredentialDialog'
 import { accountPaths } from '@/features/accounts/paths'
 
 function Logo({ platform }: { platform: string }) {
@@ -100,6 +101,7 @@ export function Accounts() {
   const [sort, setSort] = useState('recent')
   const [menu, setMenu] = useState(false)
   const [detail, setDetail] = useState<string | null>(null)
+  const [codeAccount, setCodeAccount] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   function resetFilters() {
     setPage(1)
@@ -108,6 +110,7 @@ export function Accounts() {
   }
   if (pathname !== filterPath) {
     setFilterPath(pathname)
+    setCodeAccount(null)
     resetFilters()
   }
   const titleLabel = provider ? platformName(provider) : isStarred ? '星标账号' : '全部账号'
@@ -221,6 +224,9 @@ export function Accounts() {
       menu={{
         items: [
           { key: 'detail', label: '查看详情', onClick: () => openDetail(a.id) },
+          ...(a.hasTotp
+            ? [{ key: 'code', label: '查看验证码', onClick: () => setCodeAccount(a.id) }]
+            : []),
           { key: 'edit', label: '编辑账号', onClick: () => setEditing(a) },
           { key: 'history', label: '历史版本', onClick: () => openDetail(a.id, true) },
         ],
@@ -392,6 +398,13 @@ export function Accounts() {
         />
       </main>
 
+      {codeAccount && (
+        <CredentialDialog
+          id={codeAccount}
+          action={{ type: 'code' }}
+          close={() => setCodeAccount(null)}
+        />
+      )}
       {detail && (
         <AccountDetail
           id={detail}

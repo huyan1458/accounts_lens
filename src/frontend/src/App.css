@@ -719,6 +719,11 @@ select:-moz-autofill {
   color: var(--accent);
   user-select: text;
 }
+.totp-code {
+  font-size: 2rem;
+  letter-spacing: 0.15em;
+  text-align: center;
+}
 
 /* ── Responsive ─────────────────────────────────────────────────────── */
 
