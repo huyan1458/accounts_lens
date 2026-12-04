@@ -1,4 +1,5 @@
 import { PasskeySettings } from '@/features/auth/PasskeySettings'
+import { ProfileDialog } from '@/features/auth/ProfileDialog'
 import { usePasskeysEnabled } from '@/lib/api/passkeys'
 import { useRef, useState } from 'react'
 import {
@@ -111,6 +112,7 @@ export type AccountsSession = {
 export function Accounts() {
   const passkeys = usePasskeysEnabled()
   const [settings, setSettings] = useState(false)
+  const [profileDialog, setProfileDialog] = useState<'waitingForDrawer' | 'open' | null>(null)
   const { user, exit, leaving } = useOutletContext<AccountsSession>()
   const { provider } = useParams<'provider'>()
   const isStarred = useMatch({ path: accountPaths.starred, caseSensitive: true }) !== null
@@ -227,10 +229,23 @@ export function Accounts() {
         )}
       </nav>
       <footer>
-        <b>{user.displayName.slice(0, 1).toUpperCase()}</b>
-        <span className="truncate" title={user.email}>
-          {user.displayName}
-        </span>
+        <button
+          type="button"
+          className="profile-trigger"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setProfileDialog(menu ? 'waitingForDrawer' : 'open')
+            setMenu(false)
+          }}
+        >
+          <b aria-hidden>{user.displayName.slice(0, 1).toUpperCase()}</b>
+          <span>
+            <span className="truncate" title={user.email}>
+              {user.displayName}
+            </span>
+            <small>个人主页</small>
+          </span>
+        </button>
         {passkeys && (
           <Tooltip title="通行密钥">
             <Button
@@ -308,10 +323,18 @@ export function Accounts() {
         size={260}
         open={menu}
         onClose={() => setMenu(false)}
+        afterOpenChange={(open) => {
+          if (!open && profileDialog === 'waitingForDrawer') setProfileDialog('open')
+        }}
         styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}
       >
         {side}
       </Drawer>
+      <ProfileDialog
+        open={profileDialog === 'open'}
+        userId={user.id}
+        close={() => setProfileDialog(null)}
+      />
       <main className="content">
         <header>
           <Button

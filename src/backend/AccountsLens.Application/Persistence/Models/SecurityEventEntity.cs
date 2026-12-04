@@ -1,3 +1,5 @@
+using AccountsLens.Contracts.Auth;
+
 namespace AccountsLens.Application.Persistence.Models;
 
 /// <summary>
@@ -29,4 +31,8 @@ public class SecurityEventEntity
     /// 自由格式上下文（spec 本期不纳入事件枚举），写入前必须完成敏感数据脱敏。
     /// </summary>
     public string? Details { get; set; }
+
+    public LoginMethod? LoginMethod { get; set; }
+
+    public string? SourceNetwork { get; set; }
 }

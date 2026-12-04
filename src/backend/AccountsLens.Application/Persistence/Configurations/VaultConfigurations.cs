@@ -32,12 +32,11 @@ internal sealed class VaultCredentialVersionConfiguration : IEntityTypeConfigura
     {
         builder.ToTable("vault_credential_versions", table => table.HasCheckConstraint(
             "ck_vault_credential_versions_payload",
-            "(change = 'Removed' AND key_id IS NULL AND payload IS NULL) OR " +
-            "(change IN ('Added', 'Replaced') AND key_id IS NOT NULL AND payload IS NOT NULL)"));
+            "(change = 'Removed' AND payload IS NULL) OR " +
+            "(change IN ('Added', 'Replaced') AND payload IS NOT NULL)"));
         builder.HasKey(version => version.Id).HasName("pk_vault_credential_versions");
         builder.Property(version => version.Kind).HasConversion<string>().HasMaxLength(16);
         builder.Property(version => version.Change).HasConversion<string>().HasMaxLength(16);
-        builder.Property(version => version.KeyId).HasMaxLength(64);
         builder.HasOne<VaultAccount>().WithMany().HasForeignKey(version => version.AccountId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(version => new { version.AccountId, version.Kind, version.Revision })
@@ -56,7 +55,6 @@ internal sealed class VaultWriteReceiptConfiguration : IEntityTypeConfiguration<
         builder.ToTable("vault_write_receipts");
         builder.HasKey(receipt => receipt.Scope).HasName("pk_vault_write_receipts");
         builder.Property(receipt => receipt.Scope).HasMaxLength(64);
-        builder.Property(receipt => receipt.KeyId).HasMaxLength(64).IsRequired();
         builder.Property(receipt => receipt.Fingerprint).IsRequired();
         builder.HasOne<VaultAccount>().WithMany().HasForeignKey(receipt => receipt.AccountId)
             .OnDelete(DeleteBehavior.Cascade);

@@ -34,7 +34,8 @@ public sealed class SessionAuthenticationHandler(
         }
 
         var session = await sessions.GetAndRefreshAsync(sessionId,
-            TimeSpan.FromHours(AuthOptions.SessionIdleTimeoutHours));
+            TimeSpan.FromHours(AuthOptions.SessionIdleTimeoutHours),
+            SessionClient.Identify(Request.Headers.UserAgent.ToString()));
         if (session is null)
         {
             return AuthenticateResult.NoResult();

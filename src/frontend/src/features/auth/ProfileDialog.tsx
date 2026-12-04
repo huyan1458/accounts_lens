@@ -1,0 +1,300 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Descriptions, Empty, Modal, Popconfirm, Skeleton, Space, Tabs, Tag } from 'antd'
+import { Icon } from '@/components/Brand'
+import { QueryError } from '@/components/QueryError'
+import type { LoginMethod, UserRole } from '@/generated/enums.generated'
+import {
+  getProfile,
+  listSessions,
+  revokeOtherSessions,
+  revokeSession,
+  type ActiveSession,
+  type Profile,
+} from '@/lib/api/auth'
+
+const roles: Record<UserRole, string> = {
+  platformAdmin: '平台管理员',
+  systemMaintenance: '系统维护员',
+}
+const methods: Record<LoginMethod, string> = {
+  password: '密码',
+  passkey: '通行密钥',
+}
+const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' })
+
+function LocalTime({ value }: { value: string }) {
+  return <time dateTime={value}>{dateTime.format(new Date(value))}</time>
+}
+
+function ActiveSessions({ userId }: { userId: string }) {
+  const client = useQueryClient()
+  const queryKey = ['active-sessions', userId]
+  const sessions = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => listSessions(signal),
+    gcTime: 0,
+    meta: { errorPresentation: 'local' },
+  })
+  const hasOtherSessions = sessions.data?.some((session) => !session.isCurrent) ?? false
+  const revoke = useMutation({
+    mutationFn: (id: string | null) => (id === null ? revokeOtherSessions() : revokeSession(id)),
+    meta: { errorPresentation: 'local' },
+    onSuccess: (_, id) => {
+      client.setQueryData<ActiveSession[]>(queryKey, (previous) =>
+        previous?.filter((session) => (id === null ? session.isCurrent : session.id !== id)),
+      )
+    },
+    onSettled: () => client.invalidateQueries({ queryKey }),
+  })
+
+  return (
+    <section className="profile-session-section">
+      <div className="profile-session-heading">
+        <h3>有效会话</h3>
+        {sessions.data && (
+          <Space size={4} wrap>
+            <Button
+              type="link"
+              size="small"
+              loading={sessions.isFetching}
+              onClick={() => void sessions.refetch()}
+            >
+              刷新
+            </Button>
+            <Popconfirm
+              title="退出所有其他会话？"
+              description="当前会话会保留。其他设备需要重新登录。"
+              okText="确认退出"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              disabled={!hasOtherSessions || revoke.isPending}
+              onConfirm={() => revoke.mutate(null)}
+            >
+              <Button
+                danger
+                type="link"
+                size="small"
+                disabled={!hasOtherSessions || revoke.isPending}
+                loading={revoke.isPending && revoke.variables === null}
+              >
+                退出所有其他会话
+              </Button>
+            </Popconfirm>
+          </Space>
+        )}
+      </div>
+      {sessions.isPending && <Skeleton active title={false} paragraph={{ rows: 2 }} />}
+      {sessions.isError && (
+        <QueryError
+          error={sessions.error}
+          onRetry={() => void sessions.refetch()}
+          retrying={sessions.isFetching}
+        />
+      )}
+      {revoke.isError && <QueryError error={revoke.error} />}
+      {sessions.data?.length === 0 && (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="暂无有效会话"
+          className="profile-empty"
+        />
+      )}
+      {!!sessions.data?.length && (
+        <ul className="profile-sessions" aria-label="有效会话列表" tabIndex={0}>
+          {sessions.data.map((session) => {
+            const {
+              id,
+              isCurrent,
+              method,
+              createdAt,
+              expiresAt,
+              sourceNetwork,
+              device,
+              browser,
+              lastActiveAt,
+            } = session
+            const deviceName = device ?? '未知设备'
+            const browserName = browser ?? '未知浏览器'
+            return (
+              <li key={id}>
+                <div className="profile-session-info">
+                  <div className="profile-session-method">
+                    <strong>{deviceName}</strong>
+                    {isCurrent && <Tag color="success">当前会话</Tag>}
+                  </div>
+                  <small>
+                    {browserName} · {method ? methods[method] + '登录' : '登录方式未知'}
+                  </small>
+                  <small>
+                    最近活跃 {lastActiveAt ? <LocalTime value={lastActiveAt} /> : '未知'}
+                  </small>
+                  <small>
+                    登录于 <LocalTime value={createdAt} />
+                  </small>
+                  <small>
+                    有效至 <LocalTime value={expiresAt} />
+                  </small>
+                  <small>来源网段 {sourceNetwork ?? '未知'}</small>
+                </div>
+                {!isCurrent && (
+                  <Popconfirm
+                    title="退出这个会话？"
+                    description={
+                      <>
+                        <div>{deviceName + '上的 ' + browserName + ' 将需要重新登录。'}</div>
+                        {lastActiveAt && (
+                          <div>
+                            最近活跃 <LocalTime value={lastActiveAt} />
+                          </div>
+                        )}
+                      </>
+                    }
+                    okText="确认退出"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    disabled={revoke.isPending}
+                    onConfirm={() => revoke.mutate(id)}
+                  >
+                    <Button
+                      danger
+                      size="small"
+                      disabled={revoke.isPending}
+                      loading={revoke.isPending && revoke.variables === id}
+                    >
+                      退出会话
+                    </Button>
+                  </Popconfirm>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function LoginHistory({ logins }: { logins: Profile['recentLogins'] }) {
+  if (logins.length === 0) {
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description="暂无登录记录"
+        className="profile-empty"
+      />
+    )
+  }
+
+  return (
+    <>
+      <p className="profile-activity-note">最近 10 次成功登录</p>
+      <ol className="profile-logins" aria-label="最近登录记录" tabIndex={0}>
+        {logins.map(({ occurredAt, method, sourceNetwork }, index) => (
+          <li key={occurredAt + '-' + index}>
+            <span className="profile-login-time">
+              <Icon name="shield-check" />
+              <LocalTime value={occurredAt} />
+            </span>
+            <span className="profile-login-network">
+              <span className="profile-activity-note">来源网段</span> {sourceNetwork ?? '未知'}
+            </span>
+            <Tag color={method ? 'success' : 'default'}>
+              {method ? methods[method] : '方式未知'}
+            </Tag>
+          </li>
+        ))}
+      </ol>
+    </>
+  )
+}
+
+function ProfileTabs({ userId }: { userId: string }) {
+  const profile = useQuery({
+    queryKey: ['profile', userId],
+    queryFn: ({ signal }) => getProfile(signal),
+    gcTime: 0,
+    meta: { errorPresentation: 'local' },
+  })
+  const data = profile.data
+
+  return (
+    <>
+      {profile.isError && (
+        <QueryError
+          error={profile.error}
+          onRetry={() => void profile.refetch()}
+          retrying={profile.isFetching}
+        />
+      )}
+      <Tabs
+        defaultActiveKey="profile"
+        items={[
+          {
+            key: 'profile',
+            label: '个人资料',
+            children: data && (
+              <Descriptions
+                size="small"
+                colon={false}
+                column={{ xs: 1, sm: 2 }}
+                layout="vertical"
+                items={[
+                  { key: 'name', label: '显示名称', children: data.displayName },
+                  { key: 'email', label: '登录邮箱', children: data.email },
+                  { key: 'role', label: '角色', children: roles[data.role] ?? data.role },
+                  {
+                    key: 'created',
+                    label: '账号创建时间',
+                    children: <LocalTime value={data.createdAt} />,
+                  },
+                ]}
+              />
+            ),
+          },
+          {
+            key: 'sessions',
+            label: '登录会话',
+            children: (
+              <>
+                <ActiveSessions userId={userId} />
+                <section className="profile-session-section">
+                  <h3>最近登录</h3>
+                  {data && <LoginHistory logins={data.recentLogins} />}
+                </section>
+              </>
+            ),
+          },
+        ]}
+      />
+      {profile.isPending && (
+        <div role="status" aria-label="正在加载个人主页">
+          <Skeleton active />
+        </div>
+      )}
+    </>
+  )
+}
+
+export function ProfileDialog({
+  open,
+  userId,
+  close,
+}: {
+  open: boolean
+  userId: string
+  close: () => void
+}) {
+  return (
+    <Modal
+      open={open}
+      title="个人主页"
+      width={620}
+      footer={null}
+      onCancel={close}
+      centered
+      destroyOnHidden
+    >
+      <ProfileTabs userId={userId} />
+    </Modal>
+  )
+}

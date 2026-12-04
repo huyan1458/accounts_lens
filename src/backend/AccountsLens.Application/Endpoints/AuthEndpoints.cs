@@ -2,6 +2,7 @@ using System.Net;
 using AccountsLens.Application.Api;
 using AccountsLens.Application.Auth;
 using AccountsLens.Application.Extensions;
+using AccountsLens.Application.Idempotency;
 using AccountsLens.Application.Options;
 using AccountsLens.Application.Services;
 using AccountsLens.Contracts;
@@ -25,6 +26,12 @@ public static class AuthEndpoints
             .RequireRateLimiting(RateLimitingServiceCollectionExtensions.LoginPolicyName);
         group.MapPost("/logout", LogoutAsync).RequireAuthorization();
         group.MapGet("/me", MeAsync).RequireAuthorization();
+        group.MapGet("/profile", ProfileAsync).RequireAuthorization().WithMetadata(new SensitiveResponse());
+        var sessions = group.MapGroup("/sessions").RequireAuthorization()
+            .WithMetadata(new SensitiveResponse(), new IdempotencyMiddleware.Bypass());
+        sessions.MapGet("", ListSessionsAsync);
+        sessions.MapPost("/revoke", RevokeSessionAsync).WithRequestValidation<RevokeSessionRequest>();
+        sessions.MapPost("/revoke-others", RevokeOtherSessionsAsync);
         return versionGroup;
     }
 
@@ -32,7 +39,8 @@ public static class AuthEndpoints
         IAuthService authService, IOptions<AuthOptions> authOptions,
         CancellationToken cancellationToken)
     {
-        var result = await authService.LoginAsync(request, cancellationToken);
+        var result = await authService.LoginAsync(request, cancellationToken, httpContext.Connection.RemoteIpAddress,
+            SessionClient.Identify(httpContext.Request.Headers.UserAgent.ToString()));
         if (result is null)
         {
             throw new ApiException(HttpStatusCode.Unauthorized, ErrorCode.InvalidCredentials,
@@ -87,5 +95,45 @@ public static class AuthEndpoints
         }
 
         return ApiResults.Ok(user);
+    }
+
+    private static async Task<IResult> ProfileAsync(ProfileService profileService,
+        CancellationToken cancellationToken)
+    {
+        var profile = await profileService.GetAsync(cancellationToken);
+        if (profile is null)
+        {
+            throw new ApiException(HttpStatusCode.Unauthorized, ErrorCode.AuthenticationRequired,
+                "未登录或会话已过期");
+        }
+
+        return ApiResults.Ok(profile);
+    }
+
+    private static async Task<IResult> ListSessionsAsync(ICurrentUser current, IAuthService authService,
+        CancellationToken cancellationToken) =>
+        ApiResults.Ok(await authService.ListActiveSessionsAsync(
+            current.UserId!.Value, current.SessionId!, cancellationToken));
+
+    private static async Task<IResult> RevokeSessionAsync(RevokeSessionRequest request, ICurrentUser current,
+        IAuthService authService, CancellationToken cancellationToken)
+    {
+        var result = await authService.RevokeOtherSessionAsync(
+            current.UserId!.Value, current.SessionId!, request.Id, cancellationToken);
+        return result switch
+        {
+            SessionRevocation.Revoked => ApiResults.Ok<object?>(null),
+            SessionRevocation.CurrentSession => throw new ApiException(HttpStatusCode.Forbidden,
+                ErrorCode.PermissionDenied, "请使用退出登录结束当前会话"),
+            _ => throw new ApiException(HttpStatusCode.NotFound, ErrorCode.SessionNotFound,
+                "该会话已失效或不存在")
+        };
+    }
+
+    private static async Task<IResult> RevokeOtherSessionsAsync(ICurrentUser current, IAuthService authService,
+        CancellationToken cancellationToken)
+    {
+        await authService.RevokeOtherSessionsAsync(current.UserId!.Value, current.SessionId!, cancellationToken);
+        return ApiResults.Ok<object?>(null);
     }
 }

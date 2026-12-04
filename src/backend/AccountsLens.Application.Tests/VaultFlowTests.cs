@@ -3,8 +3,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using AccountsLens.Application.Auth;
+using AccountsLens.Application.Persistence;
 using AccountsLens.Application.Tests.Support;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using StackExchange.Redis;
 
@@ -209,9 +213,14 @@ public class VaultFlowTests
         await foreach (var key in redisServer.KeysAsync(pattern: prefix + "*"))
         {
             Assert.DoesNotContain("idem:", key.ToString());
-            var value = (await redisDatabase.StringGetAsync(key)).ToString();
-            Assert.DoesNotContain(NewPassword, value);
-            Assert.DoesNotContain(SecondSeed, value);
+            RedisValue[] values = await redisDatabase.KeyTypeAsync(key) == RedisType.SortedSet
+                ? await redisDatabase.SortedSetRangeByRankAsync(key)
+                : [await redisDatabase.StringGetAsync(key)];
+            Assert.All(values, value =>
+            {
+                Assert.DoesNotContain(NewPassword, value.ToString());
+                Assert.DoesNotContain(SecondSeed, value.ToString());
+            });
         }
 
         Assert.DoesNotContain(NewPassword, app.Output);
@@ -220,14 +229,18 @@ public class VaultFlowTests
     }
 
     [PostgresFact]
-    public async Task ConcurrentWritesAndIdempotentReplaysRemainAtomicAcrossKeyRotation()
+    public async Task VaultSchemaMigrationPreservesCredentialsAndConcurrentWriteReceipts()
     {
         await using var database = await TestDatabase.CreateAsync();
         var (settings, _) = Settings();
         string account;
         string oldVersion;
         string owner;
-        var create = new { provider = "custom-platform", displayName = "First", loginName = "external-login", password = OldPassword };
+        var create = new
+        {
+            provider = "custom-platform", displayName = "First", loginName = "external-login", password = OldPassword,
+            totp = new { secret = FirstSeed }
+        };
         await using (var app = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings))
         {
             await app.WaitUntilListeningAsync();
@@ -274,33 +287,65 @@ public class VaultFlowTests
             Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_accounts"));
             Assert.Equal(1L, await database.ScalarAsync(
                 "SELECT COUNT(*) FROM audit_logs WHERE action = 'VAULT_ACCOUNT_UPDATED'"));
-            Assert.Equal(3, (await HistoryAsync(app, owner, account)).Length);
+            Assert.Equal(4, (await HistoryAsync(app, owner, account)).Length);
+
+            await SendAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.OK,
+                new { expectedRevision = 2, password = new { value = (string?)null } });
         }
 
-        settings["Vault__ActiveKeyId"] = "v2";
-        settings["Vault__Keys__v2"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        // Put the populated vault back on the old schema, then exercise the real startup upgrade.
+        await using (var services = PersistenceTestServices.Create(settings: new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Postgres"] = database.ConnectionString
+        }))
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AccountsLensDbContext>();
+            await context.Database.MigrateAsync("20261204124325_AddProfileLoginHistory");
+        }
+
+        await database.ScalarAsync("UPDATE vault_credential_versions SET key_id = 'legacy-v1' WHERE key_id IS NOT NULL");
+        await database.ScalarAsync("UPDATE vault_write_receipts SET key_id = 'legacy-v1'");
+        Assert.Equal(1L, await database.ScalarAsync(
+            "SELECT COUNT(*) FROM vault_credential_versions WHERE change = 'Removed' AND key_id IS NULL"));
         await using var restarted = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
         await restarted.WaitUntilListeningAsync();
-        await SendAsync(restarted, owner, HttpMethod.Post, "/api/v1/accounts", HttpStatusCode.Created, create, "same-key");
+        Assert.Equal(0L, await database.ScalarAsync("""
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema = 'public' AND column_name = 'key_id'
+                AND table_name IN ('vault_credential_versions', 'vault_write_receipts')
+            """));
+        var invalidPayload = await Assert.ThrowsAsync<PostgresException>(() => database.ScalarAsync(
+            "UPDATE vault_credential_versions SET payload = NULL WHERE change = 'Added'"));
+        Assert.Equal("ck_vault_credential_versions_payload", invalidPayload.ConstraintName);
+        Assert.Equal(1L, await database.ScalarAsync(
+            "SELECT COUNT(*) FROM vault_credential_versions WHERE change = 'Removed' AND payload IS NULL"));
+        var replay = await SendAsync(restarted, owner, HttpMethod.Post, "/api/v1/accounts", HttpStatusCode.Created,
+            create, "same-key");
+        Assert.Equal(account, $"/api/v1/accounts/{replay.GetProperty("id").GetGuid()}");
+        Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_accounts"));
+        Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_write_receipts"));
         await AssertErrorAsync(restarted, owner, HttpMethod.Post, "/api/v1/accounts", HttpStatusCode.Conflict,
-            "IDEMPOTENCY_KEY_REUSED", new { create.provider, create.displayName, create.loginName, password = NewPassword },
+            "IDEMPOTENCY_KEY_REUSED",
+            new { create.provider, create.displayName, create.loginName, create.totp, password = NewPassword },
             "same-key");
 
         await SendAsync(restarted, owner, HttpMethod.Patch, account + "?tag=a%26mode%3Db", HttpStatusCode.OK,
-            new { expectedRevision = 2, password = new { value = NewPassword } }, "update-key");
+            new { expectedRevision = 3, password = new { value = NewPassword } }, "update-key");
         await AssertErrorAsync(restarted, owner, HttpMethod.Patch, account + "?tag=a&mode=b", HttpStatusCode.Conflict,
-            "IDEMPOTENCY_KEY_REUSED", new { expectedRevision = 2, password = new { value = NewPassword } }, "update-key");
+            "IDEMPOTENCY_KEY_REUSED", new { expectedRevision = 3, password = new { value = NewPassword } }, "update-key");
         await AssertErrorAsync(restarted, owner, HttpMethod.Patch, $"/api/v1/accounts/{Guid.NewGuid()}?tag=a%26mode%3Db",
             HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED",
-            new { expectedRevision = 2, password = new { value = NewPassword } }, "update-key");
+            new { expectedRevision = 3, password = new { value = NewPassword } }, "update-key");
 
         await UnlockAsync(restarted, owner);
-        var latest = (await HistoryAsync(restarted, owner, account)).Single(item => item.GetProperty("revision").GetInt64() == 3);
+        var latest = (await HistoryAsync(restarted, owner, account)).Single(item => item.GetProperty("revision").GetInt64() == 4);
         Assert.Equal(OldPassword, (await SendAsync(restarted, owner, HttpMethod.Post, oldVersion, HttpStatusCode.OK))
             .GetProperty("value").GetString());
+        var code = await SendAsync(restarted, owner, HttpMethod.Post, account + "/totp/code", HttpStatusCode.OK);
+        AssertTotpCode(code, "12345678901234567890", HashAlgorithmName.SHA1, 6, 30);
         Assert.Equal(NewPassword, (await SendAsync(restarted, owner, HttpMethod.Post, VersionPath(account, latest),
             HttpStatusCode.OK)).GetProperty("value").GetString());
-        Assert.Equal(2L, await database.ScalarAsync("SELECT COUNT(DISTINCT key_id) FROM vault_credential_versions"));
     }
 
     [PostgresFact]
@@ -397,7 +442,7 @@ public class VaultFlowTests
     }
 
     [PostgresFact]
-    public async Task VaultRequiresKeysAndInvalidKeyConfigurationPreventsStartup()
+    public async Task VaultRequiresOneValidKeyAndInvalidKeyConfigurationPreventsStartup()
     {
         await using var database = await TestDatabase.CreateAsync();
         await using (var app = new ApplicationProcess(database.ConnectionString))
@@ -410,10 +455,14 @@ public class VaultFlowTests
         }
 
         var (settings, _) = Settings();
-        settings["Vault__ActiveKeyId"] = "missing-key";
-        await using var invalid = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
-        Assert.NotEqual(0, await invalid.WaitForExitAsync());
-        Assert.False(invalid.HasStartedListening);
+        foreach (var key in new[] { "not-base64", Convert.ToBase64String(new byte[31]) })
+        {
+            settings["Vault__Key"] = key;
+            await using var invalid = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
+            Assert.NotEqual(0, await invalid.WaitForExitAsync());
+            Assert.False(invalid.HasStartedListening);
+            Assert.Contains("Vault:Key must contain 32 bytes encoded as Base64.", invalid.Output);
+        }
     }
 
     [PostgresFact]
@@ -431,15 +480,20 @@ public class VaultFlowTests
         using var redis = await ConnectionMultiplexer.ConnectAsync(redisConnection);
         var cache = redis.GetDatabase();
         var key = prefix + "session:" + owner.Split('=', 2)[1];
-        var original = await cache.StringGetAsync(key);
-        Assert.True(original.HasValue);
-        Assert.True(await cache.KeyExpireAsync(key, TimeSpan.FromMinutes(1)));
+        var original = JsonNode.Parse((await cache.StringGetAsync(key)).ToString())!.AsObject();
+        var previousActivity = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds();
+        original["lastActiveAtUnixMs"] = previousActivity;
+        await cache.StringSetAsync(key, original.ToJsonString(), TimeSpan.FromMinutes(1));
 
         await SendAsync(app, owner, HttpMethod.Get, "/api/v1/accounts", HttpStatusCode.OK);
         var renewed = await cache.KeyTimeToLiveAsync(key);
         Assert.NotNull(renewed);
         Assert.InRange(renewed.Value, TimeSpan.FromMinutes(115), TimeSpan.FromHours(2));
-        Assert.True(original == await cache.StringGetAsync(key), "Renewal must preserve the stored session value.");
+        var refreshed = JsonNode.Parse((await cache.StringGetAsync(key)).ToString())!.AsObject();
+        Assert.True(refreshed["lastActiveAtUnixMs"]!.GetValue<long>() > previousActivity);
+        original.Remove("lastActiveAtUnixMs");
+        refreshed.Remove("lastActiveAtUnixMs");
+        Assert.True(JsonNode.DeepEquals(original, refreshed), "Renewal must preserve other stored session fields.");
 
         var requests = Enumerable.Range(0, 8)
             .Select(_ => SendRawAsync(app, owner, HttpMethod.Get, "/api/v1/accounts")).ToArray();
@@ -482,8 +536,7 @@ public class VaultFlowTests
         return (new Dictionary<string, string>
         {
             ["Redis__KeyPrefix"] = prefix,
-            ["Vault__ActiveKeyId"] = "v1",
-            ["Vault__Keys__v1"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            ["Vault__Key"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
         }, prefix);
     }
 

@@ -24,7 +24,8 @@ public static class AuthServiceCollectionExtensions
 
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
-        services.AddSingleton<ISessionStore, RedisSessionStore>();
+        services.AddSingleton<RedisSessionStore>();
+        services.AddSingleton<ISessionStore>(provider => provider.GetRequiredService<RedisSessionStore>());
 
         services.AddAuthentication(SessionAuthenticationHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(

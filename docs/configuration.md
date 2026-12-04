@@ -57,15 +57,25 @@ with the vault locked. Either verification method grants five minutes in that se
 
 ### Account vault
 
-Set `Vault:ActiveKeyId` and `Vault:Keys:<key-id>` in User Secrets for local development.
-Use a random 32-byte Base64 key generated privately. In deployment, provide
-`Vault__ActiveKeyId` and `Vault__Keys__<key-id>` through the secret store. Keep key
-backups separate from PostgreSQL. Without vault keys, authenticated vault requests
-return 503.
+Set `Vault:Key` in User Secrets for local development or inject `Vault__Key`
+through the deployment secret store. For a new vault, generate 32 random bytes
+privately and encode them as Base64. Use the same key across all API instances
+and restarts. Keep the key backup separate from PostgreSQL. Without a key,
+authenticated vault requests return 503. An invalid key prevents startup.
 
-For rotation, install the new key alongside the existing keys, then switch
-`ActiveKeyId` to the new ID. Keep every key still referenced by credential history,
-write receipts or backups you intend to restore. Use TLS at the serving ingress.
+When upgrading, copy the original `Vault:Keys:<key-id>` value used to encrypt
+existing credentials and write receipts into `Vault:Key` (`Vault__Key` in
+deployment), then remove the legacy settings. The existing ciphertext can be
+read with that key as stored. If the database contains records encrypted with
+different key material, consolidate the retained records under a single key
+before switching. Restoring a backup requires the key used to encrypt it.
+
+Stop older API instances before the upgrade. The startup migration drops
+`key_id` from both vault tables and preserves existing ciphertext and receipts.
+To return to the previous single-key release, roll back the database migration
+before starting that release with the original `Vault__Key`.
+
+Use TLS at the serving ingress.
 The vault API and its behavior are specified in [specs/features/vault.md](../specs/features/vault.md).
 
 ### Trusted reverse proxies

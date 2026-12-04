@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text.Json;
 using AccountsLens.Application.Auth;
 using AccountsLens.Application.Events;
 using AccountsLens.Application.Options;
@@ -17,8 +19,8 @@ public sealed class AuthService(
     ILogger<AuthService> logger)
     : ServiceBase<UserEntity, Guid>(repository), IAuthService
 {
-    public async Task<LoginResult?> LoginAsync(LoginRequest request,
-        CancellationToken cancellationToken = default)
+    public async Task<LoginResult?> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default,
+        IPAddress? remoteAddress = null, SessionClient? client = null)
     {
         var email = request.Email.Trim().ToLowerInvariant();
         var user = await Repository.FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
@@ -34,19 +36,23 @@ public sealed class AuthService(
             return null;
         }
 
-        return await CreateSessionAsync(user, cancellationToken);
+        return await CreateSessionAsync(user, LoginMethod.Password, remoteAddress, client, cancellationToken);
     }
 
-    internal async Task<LoginResult> CreateSessionAsync(UserEntity user, CancellationToken cancellationToken)
+    internal async Task<LoginResult> CreateSessionAsync(UserEntity user, LoginMethod method,
+        IPAddress? remoteAddress, SessionClient? client, CancellationToken cancellationToken)
     {
+        var source = LoginEventSource.From(method, remoteAddress);
+        var now = DateTimeOffset.UtcNow;
         var session = new AuthSession(user.Id, user.Email, user.Role.ToString(),
-            DateTimeOffset.UtcNow);
+            now, source.Method, source.Network, client?.Device, client?.Browser, now.ToUnixTimeMilliseconds());
         var sessionId = await sessions.CreateAsync(session,
             TimeSpan.FromHours(options.Value.SessionIdleTimeoutHours));
         try
         {
             await events.SecurityAsync(SecurityEventType.LoginSucceeded, EventResult.Success,
                 actorUserId: user.Id, actorRole: user.Role.ToString(),
+                loginSource: source,
                 cancellationToken: cancellationToken);
             await SaveChangesAsync(cancellationToken);
 
@@ -74,6 +80,34 @@ public sealed class AuthService(
         await events.SecurityAsync(SecurityEventType.Logout, EventResult.Success,
             cancellationToken: cancellationToken);
         await SaveChangesAsync(cancellationToken);
+    }
+
+    public Task<IReadOnlyList<ActiveSessionInfo>> ListActiveSessionsAsync(Guid userId, string currentSessionId,
+        CancellationToken cancellationToken) => sessions.ListActiveAsync(userId, currentSessionId, cancellationToken);
+
+    public async Task<SessionRevocation> RevokeOtherSessionAsync(Guid userId, string currentSessionId, Guid id,
+        CancellationToken cancellationToken)
+    {
+        var result = await sessions.RevokeOtherAsync(userId, currentSessionId, id, cancellationToken);
+        if (result == SessionRevocation.Revoked)
+        {
+            await events.SecurityAsync(SecurityEventType.SessionRevoked, EventResult.Success,
+                cancellationToken: cancellationToken);
+            await SaveChangesAsync(cancellationToken);
+        }
+
+        return result;
+    }
+
+    public async Task RevokeOtherSessionsAsync(Guid userId, string currentSessionId, CancellationToken cancellationToken)
+    {
+        var revokedCount = await sessions.RevokeOthersAsync(userId, currentSessionId, cancellationToken);
+        if (revokedCount > 0)
+        {
+            await events.SecurityAsync(SecurityEventType.OtherSessionsRevoked, EventResult.Success,
+                details: JsonSerializer.Serialize(new { revokedCount }), cancellationToken: cancellationToken);
+            await SaveChangesAsync(cancellationToken);
+        }
     }
 
     public async Task<CurrentUserResponse?> GetCurrentUserAsync(

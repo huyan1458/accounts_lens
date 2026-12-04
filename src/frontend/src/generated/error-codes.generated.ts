@@ -13,6 +13,7 @@ export const ErrorCode = {
   PermissionDenied: 'PERMISSION_DENIED',
   RateLimitExceeded: 'RATE_LIMIT_EXCEEDED',
   ReferenceConflict: 'REFERENCE_CONFLICT',
+  SessionNotFound: 'SESSION_NOT_FOUND',
   VaultAccountNotFound: 'VAULT_ACCOUNT_NOT_FOUND',
   VaultCredentialInUse: 'VAULT_CREDENTIAL_IN_USE',
   VaultCredentialNotFound: 'VAULT_CREDENTIAL_NOT_FOUND',

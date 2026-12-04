@@ -21,6 +21,6 @@ public interface IEventService
     /// 记录安全事件。actorUserId/actorRole 缺省取当前请求身份；登录失败等场景显式传 null。
     /// </summary>
     Task SecurityAsync(SecurityEventType eventType, EventResult result, string? details = null,
-        Guid? actorUserId = null, string? actorRole = null,
+        Guid? actorUserId = null, string? actorRole = null, LoginEventSource? loginSource = null,
         CancellationToken cancellationToken = default);
 }

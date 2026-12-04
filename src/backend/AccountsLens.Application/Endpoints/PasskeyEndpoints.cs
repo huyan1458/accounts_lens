@@ -1,5 +1,6 @@
 using System.Net;
 using AccountsLens.Application.Api;
+using AccountsLens.Application.Auth;
 using AccountsLens.Application.Extensions;
 using AccountsLens.Application.Idempotency;
 using AccountsLens.Application.Options;
@@ -10,14 +11,12 @@ using Microsoft.Extensions.Options;
 
 namespace AccountsLens.Application.Endpoints;
 
-internal sealed class PasskeyEndpoint;
-
 internal static class PasskeyEndpoints
 {
     internal static void MapPasskeys(this RouteGroupBuilder version)
     {
         var group = version.MapGroup("/auth/passkeys").WithTags("Passkeys")
-            .WithMetadata(new IdempotencyMiddleware.Bypass(), new PasskeyEndpoint()).RequireAuthorization();
+            .WithMetadata(new IdempotencyMiddleware.Bypass(), new SensitiveResponse()).RequireAuthorization();
         group.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
@@ -41,7 +40,9 @@ internal static class PasskeyEndpoints
             .AllowAnonymous().RequireRateLimiting("passkey-options");
         group.MapPost("/login/finish", async (FinishPasskey request, PasskeyService service,
             HttpContext http, IOptions<AuthOptions> options, CancellationToken ct) =>
-            AuthEndpoints.SignedIn(await service.LoginAsync(request, ct), http, options.Value))
+            AuthEndpoints.SignedIn(await service.LoginAsync(request, http.Connection.RemoteIpAddress,
+                    SessionClient.Identify(http.Request.Headers.UserAgent.ToString()), ct),
+                http, options.Value))
             .WithRequestValidation<FinishPasskey>().AllowAnonymous().RequireRateLimiting("passkey-finish");
 
         var unlock = group.MapGroup("/unlock").WithMetadata(new VaultEndpoint());

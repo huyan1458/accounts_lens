@@ -11,22 +11,13 @@ public static class DatabaseInitializationExtensions
     {
         await using var scope = app.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<AccountsLensDbContext>();
-        try
+        // Migrations hold a database session lock. Ending this connection also releases it on failure.
+        var connection = new NpgsqlConnectionStringBuilder(context.Database.GetConnectionString())
         {
-            await context.Database.MigrateAsync(cancellationToken);
-        }
-        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.DuplicateTable)
-        {
-            // 其他实例可能在两次迁移之间完成了剩余迁移。以独立连接读取已提交的历史。
-            await using var check = app.Services.CreateAsyncScope();
-            var persisted = check.ServiceProvider.GetRequiredService<AccountsLensDbContext>();
-            var pending = await persisted.Database.GetPendingMigrationsAsync(cancellationToken);
-            if (pending.Any())
-            {
-                throw;
-            }
-
-            app.Logger.LogInformation("All migrations were already applied during concurrent startup");
-        }
+            Pooling = false,
+            Multiplexing = false
+        };
+        context.Database.SetConnectionString(connection.ConnectionString);
+        await context.Database.MigrateAsync(cancellationToken);
     }
 }

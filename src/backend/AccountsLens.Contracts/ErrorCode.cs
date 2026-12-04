@@ -51,5 +51,6 @@ public enum ErrorCode
     VaultUnlockFailed,
     VaultAccountNotFound,
     VaultCredentialNotFound,
-    VaultCredentialInUse
+    VaultCredentialInUse,
+    SessionNotFound
 }

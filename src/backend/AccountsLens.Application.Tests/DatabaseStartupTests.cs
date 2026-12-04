@@ -7,6 +7,12 @@ namespace AccountsLens.Application.Tests;
 
 public class DatabaseStartupTests
 {
+    private const string MigrationLocksSql = """
+        SELECT count(*) FROM pg_catalog.pg_locks
+        WHERE locktype = 'advisory'
+          AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
+        """;
+
     private static async Task AssertAllMigrationsAppliedAsync(TestDatabase database)
     {
         var options = new DbContextOptionsBuilder<AccountsLensDbContext>()
@@ -23,11 +29,56 @@ public class DatabaseStartupTests
     public async Task ConcurrentColdStartsApplyEachMigrationOnce()
     {
         await using var database = await TestDatabase.CreateAsync();
-        await using var first = new ApplicationProcess(database.ConnectionString);
-        await using var second = new ApplicationProcess(database.ConnectionString);
+        await using var gateConnection = new NpgsqlConnection(database.ConnectionString);
+        await gateConnection.OpenAsync();
+        await using var gate = new NpgsqlCommand("""
+            SELECT pg_catalog.pg_advisory_lock(
+                pg_catalog.hashtext('accounts-lens'), pg_catalog.hashtext('ef-migrations'))
+            """, gateConnection);
+        await gate.ExecuteNonQueryAsync();
+
+        var settings = new Dictionary<string, string> { ["Database__CommandTimeoutSeconds"] = "15" };
+        await using var first = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
+        await using var second = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!Equals(2L, await database.ScalarAsync(MigrationLocksSql + " AND NOT granted")))
+        {
+            await Task.Delay(50, timeout.Token);
+        }
+
+        Assert.False(first.HasStartedListening);
+        Assert.False(second.HasStartedListening);
+        Assert.Equal(true, await database.ScalarAsync("""
+            SELECT pg_catalog.to_regclass('"__EFMigrationsHistory"') IS NULL
+            """));
+
+        await gateConnection.CloseAsync();
         await Task.WhenAll(first.WaitUntilListeningAsync(), second.WaitUntilListeningAsync());
         await AssertAllMigrationsAppliedAsync(database);
         Assert.Equal(0L, await database.ScalarAsync("SELECT COUNT(*) FROM users"));
+        Assert.Equal(0L, await database.ScalarAsync(MigrationLocksSql));
+    }
+
+    [PostgresFact]
+    public async Task UntrackedMigrationObjectPreventsStartupAndReleasesTheLock()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await database.ScalarAsync("CREATE TABLE users (untracked integer)");
+
+        await using (var failed = new ApplicationProcess(database.ConnectionString))
+        {
+            Assert.NotEqual(0, await failed.WaitForExitAsync());
+            Assert.False(failed.HasStartedListening);
+            Assert.Contains("42P07", failed.Output);
+        }
+
+        Assert.Equal(0L, await database.ScalarAsync("""SELECT count(*) FROM "__EFMigrationsHistory" """));
+        Assert.Equal(0L, await database.ScalarAsync(MigrationLocksSql));
+        await database.ScalarAsync("DROP TABLE users");
+
+        await using var recovered = new ApplicationProcess(database.ConnectionString);
+        await recovered.WaitUntilListeningAsync();
+        await AssertAllMigrationsAppliedAsync(database);
     }
 
     [PostgresFact]

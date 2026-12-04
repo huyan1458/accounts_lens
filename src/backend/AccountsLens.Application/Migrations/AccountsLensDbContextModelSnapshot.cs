@@ -158,6 +158,11 @@ namespace AccountsLens.Application.Migrations
                         .HasColumnType("character varying(128)")
                         .HasColumnName("event_type");
 
+                    b.Property<string>("LoginMethod")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("login_method");
+
                     b.Property<DateTimeOffset>("OccurredAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("occurred_at");
@@ -168,11 +173,20 @@ namespace AccountsLens.Application.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("result");
 
+                    b.Property<string>("SourceNetwork")
+                        .HasMaxLength(42)
+                        .HasColumnType("character varying(42)")
+                        .HasColumnName("source_network");
+
                     b.HasKey("Id")
                         .HasName("pk_security_events");
 
                     b.HasIndex("OccurredAt")
                         .HasDatabaseName("ix_security_events_occurred_at");
+
+                    b.HasIndex("ActorUserId", "EventType", "Result", "OccurredAt", "Id")
+                        .IsDescending(false, false, false, true, true)
+                        .HasDatabaseName("ix_security_events_user_type_result_recent");
 
                     b.ToTable("security_events", (string)null);
                 });
@@ -316,11 +330,6 @@ namespace AccountsLens.Application.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("changed_by_user_id");
 
-                    b.Property<string>("KeyId")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasColumnName("key_id");
-
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -348,7 +357,7 @@ namespace AccountsLens.Application.Migrations
 
                     b.ToTable("vault_credential_versions", null, t =>
                         {
-                            t.HasCheckConstraint("ck_vault_credential_versions_payload", "(change = 'Removed' AND key_id IS NULL AND payload IS NULL) OR (change IN ('Added', 'Replaced') AND key_id IS NOT NULL AND payload IS NOT NULL)");
+                            t.HasCheckConstraint("ck_vault_credential_versions_payload", "(change = 'Removed' AND payload IS NULL) OR (change IN ('Added', 'Replaced') AND payload IS NOT NULL)");
                         });
                 });
 
@@ -367,12 +376,6 @@ namespace AccountsLens.Application.Migrations
                         .IsRequired()
                         .HasColumnType("bytea")
                         .HasColumnName("fingerprint");
-
-                    b.Property<string>("KeyId")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasColumnName("key_id");
 
                     b.Property<long>("Revision")
                         .HasColumnType("bigint")

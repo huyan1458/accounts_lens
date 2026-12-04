@@ -262,7 +262,7 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         {
             try
             {
-                (version.KeyId, version.Payload) = cryptography.Protect(plaintext,
+                version.Payload = cryptography.Protect(plaintext,
                     VaultCryptography.CredentialContext(version, account.OwnerId));
             }
             finally
@@ -282,7 +282,7 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
             throw VaultErrors.CredentialNotFound();
         }
 
-        var plaintext = cryptography.Unprotect(version.KeyId!, version.Payload!,
+        var plaintext = cryptography.Unprotect(version.Payload!,
             VaultCryptography.CredentialContext(version, ownerId));
         try
         {
@@ -316,7 +316,7 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         var context = $"vault:receipt:1:{operation.Scope}";
         if (saved is not null)
         {
-            var original = cryptography.Unprotect(saved.KeyId, saved.Fingerprint, context);
+            var original = cryptography.Unprotect(saved.Fingerprint, context);
             try
             {
                 if (!CryptographicOperations.FixedTimeEquals(original, operation.Fingerprint))
@@ -334,12 +334,10 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         }
 
         var result = await write(this, cancellationToken);
-        var (keyId, fingerprint) = cryptography.Protect(operation.Fingerprint, context);
         repository.Add(new VaultWriteReceipt
         {
             Scope = operation.Scope,
-            KeyId = keyId,
-            Fingerprint = fingerprint,
+            Fingerprint = cryptography.Protect(operation.Fingerprint, context),
             AccountId = result.Id,
             Revision = result.Revision
         });

@@ -45,6 +45,7 @@ public static class RedisServiceCollectionExtensions
             var settings = provider.GetRequiredService<IOptions<RedisOptions>>().Value;
             redisConfiguration.ConnectTimeout = settings.ConnectTimeoutSeconds * 1000;
             redisConfiguration.SyncTimeout = settings.SyncTimeoutSeconds * 1000;
+            redisConfiguration.IncludeDetailInExceptions = false;
             return ConnectionMultiplexer.Connect(redisConfiguration);
         });
         services.AddSingleton<ICacheRepository, RedisCacheRepository>();

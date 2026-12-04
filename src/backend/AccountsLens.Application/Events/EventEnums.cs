@@ -25,7 +25,9 @@ public enum SecurityEventType
     LoginFailed,
     Logout,
     VaultUnlockSucceeded,
-    VaultUnlockFailed
+    VaultUnlockFailed,
+    SessionRevoked,
+    OtherSessionsRevoked
 }
 
 /// <summary>

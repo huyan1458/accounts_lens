@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AccountsLens.Application.Options;
@@ -25,10 +26,28 @@ public sealed class RedisCacheRepository(IConnectionMultiplexer multiplexer, IOp
                                              end
                                              """;
 
-    private const string GetAndExtendExpiryScript = """
+    private const string RefreshJsonScript = """
         local value = redis.call("get", KEYS[1])
-        if value and redis.call("pexpire", KEYS[1], ARGV[1]) == 1 then
-            return value
+        if not value then
+            return nil
+        end
+        local document = cjson.decode(value)
+        local field = ARGV[2]
+        local now = redis.call("time")
+        local millis = now[1] * 1000 + math.floor(now[2] / 1000)
+        if type(document[field]) ~= "number" or document[field] < millis then
+            document[field] = millis
+        end
+        if ARGV[3] then
+            for name, default in pairs(cjson.decode(ARGV[3])) do
+                if document[name] == nil or document[name] == cjson.null then
+                    document[name] = default
+                end
+            end
+        end
+        local updated = cjson.encode(document)
+        if redis.call("set", KEYS[1], updated, "PX", ARGV[1], "XX") then
+            return updated
         end
         return nil
         """;
@@ -87,13 +106,72 @@ public sealed class RedisCacheRepository(IConnectionMultiplexer multiplexer, IOp
         return Database.KeyExistsAsync(Prefix(key));
     }
 
-    public async Task<T?> GetAndExtendExpiryAsync<T>(string key, TimeSpan expiry)
+    public async Task<T?> RefreshJsonAsync<T>(string key, TimeSpan expiry, string timestampField, object? defaults = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(expiry, TimeSpan.FromMilliseconds(1));
-        var result = await Database.ScriptEvaluateAsync(GetAndExtendExpiryScript,
-            [Prefix(key)], [expiry.Ticks / TimeSpan.TicksPerMillisecond]);
+        var milliseconds = expiry.Ticks / TimeSpan.TicksPerMillisecond;
+        RedisValue[] args = defaults is null
+            ? [milliseconds, timestampField]
+            : [milliseconds, timestampField, JsonSerializer.Serialize(defaults, SerializerOptions)];
+        var result = await Database.ScriptEvaluateAsync(RefreshJsonScript, [Prefix(key)], args);
         var value = (string?)result;
         return value is null ? default : JsonSerializer.Deserialize<T>(value, SerializerOptions);
+    }
+
+    public async Task<(T Value, TimeSpan Ttl)?> GetExpiringAsync<T>(string key) where T : class
+    {
+        var result = await Database.StringGetWithExpiryAsync(Prefix(key));
+        return result.Expiry is { Ticks: > 0 } ttl && result.Value.HasValue &&
+            JsonSerializer.Deserialize<T>(result.Value.ToString(), SerializerOptions) is { } value
+            ? (value, ttl)
+            : null;
+    }
+
+    public Task IndexAsync(string index, string member, TimeSpan ttl)
+    {
+        const string script = """
+            local now = redis.call('time')
+            local millis = now[1] * 1000 + math.floor(now[2] / 1000)
+            local ttl = tonumber(ARGV[2])
+            local expires = millis + ttl
+            redis.call('zremrangebyscore', KEYS[1], '-inf', millis)
+            local oldScore = redis.call('zscore', KEYS[1], ARGV[1])
+            if not oldScore or tonumber(oldScore) < expires then
+                redis.call('zadd', KEYS[1], expires, ARGV[1])
+            end
+            if redis.call('pttl', KEYS[1]) < ttl then
+                redis.call('pexpireat', KEYS[1], expires)
+            end
+            """;
+        var milliseconds = Math.Max(1, ttl.Ticks / TimeSpan.TicksPerMillisecond);
+        return Database.ScriptEvaluateAsync(script, [Prefix(index)], [member, milliseconds]);
+    }
+
+    public async Task<string[]> ListIndexAsync(string index)
+    {
+        const string script = """
+            local now = redis.call('time')
+            local millis = now[1] * 1000 + math.floor(now[2] / 1000)
+            redis.call('zremrangebyscore', KEYS[1], '-inf', millis)
+            return redis.call('zrange', KEYS[1], 0, -1)
+            """;
+        return (string[])(await Database.ScriptEvaluateAsync(script, [Prefix(index)]))!;
+    }
+
+    public async IAsyncEnumerable<string> ScanKeysAsync(string prefix,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var pattern = Prefix(prefix).Replace("\\", "\\\\").Replace("*", "\\*")
+            .Replace("?", "\\?").Replace("[", "\\[").Replace("]", "\\]") + "*";
+        var database = Database.Database;
+        foreach (var server in multiplexer.GetServers()
+                     .Where(server => !server.IsReplica && server.ServerType is ServerType.Standalone or ServerType.Cluster))
+        {
+            await foreach (var key in server.KeysAsync(database, pattern).WithCancellation(cancellationToken))
+            {
+                yield return key.ToString()[_keyPrefix.Length..];
+            }
+        }
     }
 
     public async Task<long> IncrementAsync(string key, TimeSpan expiry)

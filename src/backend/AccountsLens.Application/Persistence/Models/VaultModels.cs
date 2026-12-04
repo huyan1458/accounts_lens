@@ -24,7 +24,6 @@ internal sealed class VaultCredentialVersion
     public CredentialKind Kind { get; init; }
     public CredentialChange Change { get; init; }
     public long Revision { get; init; }
-    public string? KeyId { get; set; }
     public byte[]? Payload { get; set; }
     public DateTimeOffset ChangedAt { get; init; }
     public Guid ChangedByUserId { get; init; }
@@ -33,7 +32,6 @@ internal sealed class VaultCredentialVersion
 internal sealed class VaultWriteReceipt
 {
     public string Scope { get; init; } = null!;
-    public string KeyId { get; init; } = null!;
     public byte[] Fingerprint { get; init; } = null!;
     public Guid AccountId { get; init; }
     public long Revision { get; init; }

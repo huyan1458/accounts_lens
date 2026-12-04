@@ -1,9 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ConfigProvider } from 'antd'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mockLayout } from '@/features/browser-test'
 import { routes } from '@/router'
+
+const user = {
+  id: 'owner',
+  displayName: '测试用户',
+  email: 'user@example.test',
+  role: 'platformAdmin',
+}
+const profile = { ...user, createdAt: '2026-11-02T10:00:00Z' }
+const ok = (data: unknown) => Response.json({ succeed: true, data })
 
 afterEach(() => {
   cleanup()
@@ -40,4 +50,244 @@ it('offers recovery without displaying the render exception', () => {
   expect(screen.getByRole('alert').textContent).toContain('页面加载失败')
   expect(document.body.textContent).not.toContain('internal detail')
   screen.getByRole('button', { name: '重新加载' })
+})
+
+it('switches the profile dialog tabs while preserving the account route and search', async () => {
+  mockLayout()
+  const fetch = vi.fn(async (path: string) => {
+    if (path === '/api/v1/auth/me') return ok(user)
+    if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: false })
+    if (path === '/api/v1/auth/sessions') return ok([])
+    if (path.startsWith('/api/v1/accounts?')) return ok({ items: [], hasNextPage: false })
+    if (path === '/api/v1/auth/profile')
+      return ok({
+        ...profile,
+        recentLogins: [
+          {
+            occurredAt: '2026-12-04T10:00:00Z',
+            method: 'passkey',
+            sourceNetwork: '198.51.100.0/24',
+          },
+          { occurredAt: '2026-12-03T10:00:00Z' },
+        ],
+      })
+    throw Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  const router = createMemoryRouter(routes, { initialEntries: ['/accounts/starred'] })
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <RouterProvider router={router} />
+    </ConfigProvider>,
+  )
+
+  const trigger = await screen.findByRole('button', { name: /个人主页/ })
+  const location = router.state.location
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索账号' }), {
+    target: { value: '原来的搜索词' },
+  })
+  expect(fetch).not.toHaveBeenCalledWith('/api/v1/auth/profile', expect.anything())
+  fireEvent.click(trigger)
+  const tabs = await screen.findByRole('tablist')
+  const dialog = within(tabs.closest('[role="dialog"]')!)
+  dialog.getByText('个人主页')
+  expect(dialog.getByRole('tab', { name: '个人资料' }).getAttribute('aria-selected')).toBe('true')
+  await dialog.findByText(user.email)
+  dialog.getByText('平台管理员')
+  expect(dialog.queryByRole('list', { name: '最近登录记录' })).toBeNull()
+
+  fireEvent.click(dialog.getByRole('tab', { name: '登录会话' }))
+  const [current, old] = within(dialog.getByRole('list', { name: '最近登录记录' })).getAllByRole(
+    'listitem',
+  )
+  within(current).getByText('通行密钥')
+  expect(current.textContent).toContain('198.51.100.0/24')
+  within(old).getByText('方式未知')
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/v1/auth/profile',
+    expect.objectContaining({
+      cache: 'no-store',
+    }),
+  )
+
+  expect(router.state.location).toBe(location)
+  fireEvent.click(dialog.getByRole('button', { name: /关闭|close/i }))
+  await waitFor(() => expect(screen.queryByRole('tablist')).toBeNull())
+  await screen.findByRole('heading', { name: '星标账号' })
+  expect((screen.getByRole('textbox', { name: '搜索账号' }) as HTMLInputElement).value).toBe(
+    '原来的搜索词',
+  )
+  expect(router.state.location).toBe(location)
+})
+
+it('retries a failed profile load from the drawer and shows the empty history state', async () => {
+  mockLayout()
+  let attempts = 0
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/v1/auth/me') return ok(user)
+    if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: false })
+    if (path === '/api/v1/auth/sessions') return ok([])
+    if (path.startsWith('/api/v1/accounts?')) return ok({ items: [], hasNextPage: false })
+    if (++attempts === 1) return new Response(null, { status: 500 })
+    return ok({ ...profile, recentLogins: [] })
+  })
+  const router = createMemoryRouter(routes)
+  render(<RouterProvider router={router} />)
+
+  fireEvent.click(await screen.findByRole('button', { name: '打开筛选' }))
+  const drawer = within(await screen.findByRole('dialog'))
+  fireEvent.click(drawer.getByRole('button', { name: /个人主页/ }))
+  const tabs = await screen.findByRole('tablist')
+  const dialog = within(tabs.closest('[role="dialog"]')!)
+  fireEvent.click(await dialog.findByRole('button', { name: '重试' }))
+  fireEvent.click(dialog.getByRole('tab', { name: '登录会话' }))
+  await dialog.findByText('暂无登录记录')
+  expect(attempts).toBe(2)
+  expect(router.state.location.pathname).toBe('/')
+})
+
+it('marks the current session and revokes another session only after confirmation', async () => {
+  mockLayout()
+  const current = {
+    id: '00000000-0000-4000-8000-000000000001',
+    createdAt: '2026-12-04T10:00:00Z',
+    expiresAt: '2026-12-04T22:00:00Z',
+    isCurrent: true,
+    method: 'password',
+    device: 'Windows 电脑',
+    browser: 'Microsoft Edge',
+    lastActiveAt: '2026-12-04T10:09:00Z',
+  }
+  const other = {
+    ...current,
+    id: '00000000-0000-4000-8000-000000000002',
+    isCurrent: false,
+    method: 'passkey',
+    device: 'iPhone',
+    browser: 'Safari',
+    lastActiveAt: undefined,
+  }
+  const revoke = vi.fn()
+  const historical = { occurredAt: other.createdAt, method: other.method }
+  let active = [current, other]
+  vi.stubGlobal('fetch', async (path: string, request: RequestInit) => {
+    if (path === '/api/v1/auth/me') return ok(user)
+    if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: false })
+    if (path.startsWith('/api/v1/accounts?')) return ok({ items: [], hasNextPage: false })
+    if (path === '/api/v1/auth/profile') return ok({ ...profile, recentLogins: [historical] })
+    if (path === '/api/v1/auth/sessions') return ok(active)
+    if (path === '/api/v1/auth/sessions/revoke') {
+      revoke(request.method, JSON.parse(String(request.body)))
+      active = [current]
+      return ok(null)
+    }
+    throw Error('Unexpected request')
+  })
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <RouterProvider router={createMemoryRouter(routes)} />
+    </ConfigProvider>,
+  )
+
+  fireEvent.click(await screen.findByRole('button', { name: /个人主页/ }))
+  fireEvent.click(await screen.findByRole('tab', { name: '登录会话' }))
+  const sessions = within(await screen.findByRole('list', { name: '有效会话列表' }))
+  const [currentRow, otherRow] = sessions.getAllByRole('listitem')
+  within(currentRow).getByText('当前会话')
+  within(currentRow).getByText('Windows 电脑')
+  within(currentRow).getByText('Microsoft Edge · 密码登录')
+  expect(currentRow.querySelector('time[datetime="2026-12-04T10:09:00Z"]')).not.toBeNull()
+  within(otherRow).getByText('iPhone')
+  within(otherRow).getByText('Safari · 通行密钥登录')
+  within(otherRow).getByText('最近活跃 未知')
+  expect(within(currentRow).queryByRole('button', { name: '退出会话' })).toBeNull()
+  const exitButton = within(otherRow).getByRole('button', { name: '退出会话' })
+  fireEvent.click(exitButton)
+  await screen.findByText('iPhone上的 Safari 将需要重新登录。')
+  fireEvent.click(await screen.findByRole('button', { name: '取消' }))
+  expect(revoke).not.toHaveBeenCalled()
+  fireEvent.click(exitButton)
+  fireEvent.click(await screen.findByRole('button', { name: '确认退出' }))
+  await waitFor(() => expect(sessions.getAllByRole('listitem')).toHaveLength(1))
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('POST', { id: other.id })
+  sessions.getByText('当前会话')
+  const history = within(screen.getByRole('list', { name: '最近登录记录' }))
+  history.getByText('通行密钥')
+})
+
+it('confirms one bulk request and keeps the current session in the list', async () => {
+  mockLayout()
+  const current = {
+    id: '00000000-0000-4000-8000-000000000001',
+    createdAt: '2026-12-04T10:00:00Z',
+    expiresAt: '2026-12-04T22:00:00Z',
+    isCurrent: true,
+    device: 'Windows 电脑',
+  }
+  let active = [
+    current,
+    { ...current, id: '00000000-0000-4000-8000-000000000002', isCurrent: false, device: 'iPhone' },
+    { ...current, id: '00000000-0000-4000-8000-000000000003', isCurrent: false, device: 'Mac' },
+  ]
+  const revoke = vi.fn()
+  vi.stubGlobal('fetch', async (path: string, request: RequestInit) => {
+    if (path === '/api/v1/auth/me') return ok(user)
+    if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: false })
+    if (path.startsWith('/api/v1/accounts?')) return ok({ items: [], hasNextPage: false })
+    if (path === '/api/v1/auth/profile') return ok({ ...profile, recentLogins: [] })
+    if (path === '/api/v1/auth/sessions') return ok(active)
+    if (path === '/api/v1/auth/sessions/revoke-others') {
+      revoke(path, request.method, request.body)
+      active = [current]
+      return ok(null)
+    }
+    throw Error('Unexpected request: ' + path)
+  })
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <RouterProvider router={createMemoryRouter(routes)} />
+    </ConfigProvider>,
+  )
+
+  fireEvent.click(await screen.findByRole('button', { name: /个人主页/ }))
+  fireEvent.click(await screen.findByRole('tab', { name: '登录会话' }))
+  const sessions = within(await screen.findByRole('list', { name: '有效会话列表' }))
+  const bulkButton = screen.getByRole('button', { name: '退出所有其他会话' }) as HTMLButtonElement
+  expect(sessions.getAllByRole('listitem')).toHaveLength(3)
+  expect(bulkButton.disabled).toBe(false)
+
+  fireEvent.click(bulkButton)
+  await screen.findByText('退出所有其他会话？')
+  fireEvent.click(await screen.findByRole('button', { name: '取消' }))
+  expect(revoke).not.toHaveBeenCalled()
+  fireEvent.click(bulkButton)
+  fireEvent.click(await screen.findByRole('button', { name: '确认退出' }))
+
+  await waitFor(() => expect(sessions.getAllByRole('listitem')).toHaveLength(1))
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(
+    '/api/v1/auth/sessions/revoke-others',
+    'POST',
+    undefined,
+  )
+  sessions.getByText('Windows 电脑')
+  sessions.getByText('当前会话')
+  expect(bulkButton.disabled).toBe(true)
+})
+
+it('returns to login if the session expires while loading the profile', async () => {
+  mockLayout()
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/v1/auth/me') return ok(user)
+    if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: false })
+    if (path.startsWith('/api/v1/accounts?')) return ok({ items: [], hasNextPage: false })
+    return Response.json(
+      { succeed: false, code: 'AUTHENTICATION_REQUIRED', message: '登录已过期' },
+      { status: 401 },
+    )
+  })
+  render(<RouterProvider router={createMemoryRouter(routes)} />)
+
+  fireEvent.click(await screen.findByRole('button', { name: /个人主页/ }))
+  await screen.findByRole('heading', { name: '欢迎回来' })
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

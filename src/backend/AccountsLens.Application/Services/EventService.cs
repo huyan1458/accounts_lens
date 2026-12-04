@@ -34,7 +34,7 @@ public sealed class EventService(
     }
 
     public async Task SecurityAsync(SecurityEventType eventType, EventResult result, string? details = null,
-        Guid? actorUserId = null, string? actorRole = null,
+        Guid? actorUserId = null, string? actorRole = null, LoginEventSource? loginSource = null,
         CancellationToken cancellationToken = default)
     {
         var entity = new SecurityEventEntity
@@ -44,7 +44,9 @@ public sealed class EventService(
             Result = EventNaming.ToScreamingSnakeCase(result),
             ActorUserId = actorUserId ?? currentUser.UserId,
             ActorRole = actorRole ?? currentUser.Role,
-            Details = details
+            Details = details,
+            LoginMethod = loginSource?.Method,
+            SourceNetwork = loginSource?.Network
         };
         await securityEvents.AddAsync(entity, cancellationToken);
     }

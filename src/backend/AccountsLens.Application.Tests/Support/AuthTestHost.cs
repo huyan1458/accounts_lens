@@ -75,6 +75,7 @@ public static class AuthTestHost
         app.UseMiddleware<ApiExceptionMiddleware>();
         app.UseMiddleware<OriginValidationMiddleware>();
         app.UseRouting();
+        app.UseSensitiveResponseCachePolicy();
         app.UseRateLimiter();
         app.UseAuthentication();
         app.UseAuthorization();

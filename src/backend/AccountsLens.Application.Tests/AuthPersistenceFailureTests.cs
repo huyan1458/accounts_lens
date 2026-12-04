@@ -82,6 +82,16 @@ public class AuthPersistenceFailureTests
             return Task.FromResult(true);
         }
 
-        public Task<AuthSession?> GetAndRefreshAsync(string sessionId, TimeSpan ttl) => throw new NotSupportedException();
+        public Task<AuthSession?> GetAndRefreshAsync(string sessionId, TimeSpan ttl, SessionClient? client = null) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ActiveSessionInfo>> ListActiveAsync(Guid userId, string currentSessionId,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<SessionRevocation> RevokeOtherAsync(Guid userId, string currentSessionId, Guid id,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<int> RevokeOthersAsync(Guid userId, string currentSessionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

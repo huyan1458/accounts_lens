@@ -1,3 +1,4 @@
+using AccountsLens.Application.Auth;
 using StackExchange.Redis;
 
 namespace AccountsLens.Application.Extensions;
@@ -12,5 +13,6 @@ public static class RedisInitializationExtensions
     {
         var multiplexer = app.Services.GetRequiredService<IConnectionMultiplexer>();
         await multiplexer.GetDatabase().PingAsync().WaitAsync(cancellationToken);
+        await app.Services.GetRequiredService<RedisSessionStore>().InitializeIndexAsync(cancellationToken);
     }
 }

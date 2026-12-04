@@ -46,7 +46,7 @@ ConnectionStrings__Postgres=Host=postgres;Database=accounts-lens;Username=postgr
 ConnectionStrings__Redis=redis:6379,password=<Redis密码>
 ```
 
-使用凭据库时，另按[配置说明](docs/configuration.md#account-vault)注入并备份加密密钥。生产环境通过密钥管理系统或环境变量提供配置。
+使用凭据库时，另通过密钥管理系统或环境变量注入 `Vault__Key`，并按[配置说明](docs/configuration.md#account-vault)备份密钥。
 
 ```sh
 docker compose up -d --wait postgres redis

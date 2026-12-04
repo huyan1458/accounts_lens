@@ -1,39 +1,28 @@
-using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 
 namespace AccountsLens.Application.Options;
 
-public sealed partial class VaultOptions
+public sealed class VaultOptions
 {
     public const string SectionName = "Vault";
 
-    public string? ActiveKeyId { get; init; }
+    public string? Key { get; init; }
 
-    public Dictionary<string, string> Keys { get; init; } = new(StringComparer.OrdinalIgnoreCase);
-
-    public bool HasValidKeys()
+    public bool HasValidKey()
     {
-        if (ActiveKeyId is null && Keys.Count == 0)
+        if (Key is null)
         {
             return true;
         }
 
-        return ActiveKeyId is not null && Keys.ContainsKey(ActiveKeyId) &&
-            Keys.All(entry => KeyIdPattern().IsMatch(entry.Key) && IsKey(entry.Value));
-    }
-
-    private static bool IsKey(string value)
-    {
         Span<byte> buffer = stackalloc byte[32];
         try
         {
-            return Convert.TryFromBase64String(value, buffer, out var length) && length == buffer.Length;
+            return Convert.TryFromBase64String(Key, buffer, out var length) && length == buffer.Length;
         }
         finally
         {
-            System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer);
+            CryptographicOperations.ZeroMemory(buffer);
         }
     }
-
-    [GeneratedRegex(@"\A[a-zA-Z0-9_-]{1,64}\z", RegexOptions.CultureInvariant)]
-    private static partial Regex KeyIdPattern();
 }

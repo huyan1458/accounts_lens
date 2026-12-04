@@ -6,6 +6,7 @@
 - `EventService` 仅登记变更，由外层用例统一保存和提交。验收时验证事务回滚后事件也不落库，登录凭据错误等需要留痕的用例在返回前保存失败事件。
 - 写入时将 `AuditAction`、`SecurityEventType`、`EventResult` 转为 SCREAMING_SNAKE_CASE，保留缩写（如 `OAuthAuthorized` → `OAUTH_AUTHORIZED`）。`AuditResourceType` 使用 PascalCase。
 - 角色保留字符串（含 `Unknown`），`details` 保留自由格式。验收时检查持久化值及对外输出仍为兼容字符串，例如登录失败的类型为 `LOGIN_FAILED`、结果为 `DENIED`。仅调整内部枚举无需迁移，改变存储或公开值须单独更新契约和迁移方案。
+- 成功登录事件可保存登录方式和脱敏来源网段，供[个人主页](../features/profile.md)查询。完整 IP 地址不写入该事件。
 
 ## 日志内容与敏感数据
 

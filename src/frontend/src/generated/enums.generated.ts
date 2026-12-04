@@ -16,6 +16,13 @@ export const CredentialKind = {
 
 export type CredentialKind = (typeof CredentialKind)[keyof typeof CredentialKind]
 
+export const LoginMethod = {
+  Passkey: 'passkey',
+  Password: 'password',
+} as const
+
+export type LoginMethod = (typeof LoginMethod)[keyof typeof LoginMethod]
+
 export const TotpAlgorithm = {
   Sha1: 'sha1',
   Sha256: 'sha256',

@@ -24,8 +24,7 @@ public class PasskeyFlowTests
             ["DevelopmentSeed__RunOnStartup"] = "true",
             ["DevelopmentSeed__AdminEmail"] = AuthTestHost.Email,
             ["DevelopmentSeed__AdminPassword"] = AuthTestHost.Password,
-            ["Vault__ActiveKeyId"] = "test",
-            ["Vault__Keys__test"] = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+            ["Vault__Key"] = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
         };
         await using var app = new ApplicationProcess(database.ConnectionString, "Development", settings);
         await app.WaitUntilListeningAsync();

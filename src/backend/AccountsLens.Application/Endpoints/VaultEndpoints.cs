@@ -12,24 +12,10 @@ namespace AccountsLens.Application.Endpoints;
 
 internal static class VaultEndpoints
 {
-    public static void UseSensitiveResponseCachePolicy(this WebApplication app)
-    {
-        app.Use(async (context, next) =>
-        {
-            var metadata = context.GetEndpoint()?.Metadata;
-            if (metadata?.GetMetadata<VaultEndpoint>() != null || metadata?.GetMetadata<PasskeyEndpoint>() != null)
-            {
-                context.Response.Headers.CacheControl = "no-store";
-            }
-
-            await next(context);
-        });
-    }
-
     public static RouteGroupBuilder MapVaultEndpoints(this RouteGroupBuilder versionGroup)
     {
         var group = versionGroup.MapGroup("/accounts").WithTags("Vault").RequireAuthorization()
-            .WithMetadata(new VaultEndpoint(), new IdempotencyMiddleware.Bypass());
+            .WithMetadata(new VaultEndpoint(), new SensitiveResponse(), new IdempotencyMiddleware.Bypass());
         group.MapPost("", CreateAsync).WithRequestValidation<CreateVaultAccount>()
             .Produces(StatusCodes.Status201Created)
             .WithMetadata(new VaultWriteEndpoint());

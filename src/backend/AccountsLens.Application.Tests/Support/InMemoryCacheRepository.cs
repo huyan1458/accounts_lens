@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using AccountsLens.Application.Persistence.Caching;
 
@@ -17,6 +19,7 @@ public sealed class InMemoryCacheRepository : ICacheRepository
     };
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new();
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, DateTimeOffset>> _indexes = new();
 
     public bool FailReservation { get; init; }
 
@@ -69,18 +72,71 @@ public sealed class InMemoryCacheRepository : ICacheRepository
         return Task.FromResult(TryGetLive(key, out _));
     }
 
-    public Task<T?> GetAndExtendExpiryAsync<T>(string key, TimeSpan expiry)
+    public Task<T?> RefreshJsonAsync<T>(string key, TimeSpan expiry, string timestampField, object? defaults = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(expiry, TimeSpan.FromMilliseconds(1));
         while (TryGetLive(key, out var entry))
         {
-            if (_entries.TryUpdate(key, entry with { ExpireAt = ExpireAt(expiry) }, entry))
+            var document = JsonNode.Parse(entry.Value)!.AsObject();
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            document[timestampField] = Math.Max(document[timestampField]?.GetValue<long>() ?? 0, now);
+            if (defaults is not null)
             {
-                return Task.FromResult(JsonSerializer.Deserialize<T>(entry.Value, SerializerOptions));
+                foreach (var (name, value) in JsonSerializer.SerializeToNode(defaults, SerializerOptions)!.AsObject())
+                {
+                    document[name] ??= value?.DeepClone();
+                }
+            }
+
+            var updated = document.ToJsonString(SerializerOptions);
+            if (_entries.TryUpdate(key, new Entry(updated, ExpireAt(expiry)), entry))
+            {
+                return Task.FromResult(JsonSerializer.Deserialize<T>(updated, SerializerOptions));
             }
         }
 
         return Task.FromResult(default(T));
+    }
+
+    public Task<(T Value, TimeSpan Ttl)?> GetExpiringAsync<T>(string key) where T : class
+    {
+        var now = DateTimeOffset.UtcNow;
+        (T Value, TimeSpan Ttl)? result = TryGetLive(key, out var entry) &&
+            entry.ExpireAt is { } expiry && expiry > now &&
+            JsonSerializer.Deserialize<T>(entry.Value, SerializerOptions) is { } value
+            ? (value, expiry - now)
+            : null;
+        return Task.FromResult(result);
+    }
+
+    public Task IndexAsync(string index, string member, TimeSpan ttl)
+    {
+        var members = _indexes.GetOrAdd(index, _ => new ConcurrentDictionary<string, DateTimeOffset>());
+        var expiresAt = DateTimeOffset.UtcNow.Add(ttl);
+        members.AddOrUpdate(member, expiresAt, (_, existing) => existing > expiresAt ? existing : expiresAt);
+        return Task.CompletedTask;
+    }
+
+    public Task<string[]> ListIndexAsync(string index)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return Task.FromResult(_indexes.TryGetValue(index, out var members)
+            ? members.Where(entry => entry.Value > now).Select(entry => entry.Key).ToArray()
+            : []);
+    }
+
+    public async IAsyncEnumerable<string> ScanKeysAsync(string prefix,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask;
+        foreach (var key in _entries.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (TryGetLive(key, out _))
+            {
+                yield return key;
+            }
+        }
     }
 
     public Task<long> IncrementAsync(string key, TimeSpan expiry)

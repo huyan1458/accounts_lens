@@ -31,8 +31,23 @@ public interface ICacheRepository
 
     Task<bool> ExistsAsync(string key);
 
-    /// <summary>原子读取并更新已有键的 TTL，键不存在或已过期时返回 default。</summary>
-    Task<T?> GetAndExtendExpiryAsync<T>(string key, TimeSpan expiry);
+    /// <summary>
+    /// 原子续期已有 JSON 对象，用 Redis 时间更新 Unix 毫秒字段，并补充缺失字段。
+    /// 键不存在或已过期时返回 default。
+    /// </summary>
+    Task<T?> RefreshJsonAsync<T>(string key, TimeSpan expiry, string timestampField, object? defaults = null);
+
+    /// <summary>读取有限期的值和剩余期限，不续期。</summary>
+    Task<(T Value, TimeSpan Ttl)?> GetExpiringAsync<T>(string key) where T : class;
+
+    /// <summary>添加索引成员。并发登记保留较晚的到期时间。</summary>
+    Task IndexAsync(string index, string member, TimeSpan ttl);
+
+    /// <summary>清理已到期成员并读取剩余成员。</summary>
+    Task<string[]> ListIndexAsync(string index);
+
+    /// <summary>增量遍历指定业务键前缀，仅用于兼容已有缓存数据。</summary>
+    IAsyncEnumerable<string> ScanKeysAsync(string prefix, CancellationToken cancellationToken);
 
     /// <summary>原子递增，首次递增设置过期时间，后续递增沿用原窗口。</summary>
     Task<long> IncrementAsync(string key, TimeSpan expiry);

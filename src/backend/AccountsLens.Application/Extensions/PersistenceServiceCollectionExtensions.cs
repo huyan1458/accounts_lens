@@ -3,6 +3,7 @@ using AccountsLens.Application.Persistence;
 using AccountsLens.Application.Persistence.Repositories;
 using AccountsLens.Application.Persistence.Transactions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -58,6 +59,7 @@ public static class PersistenceServiceCollectionExtensions
                         .ExecutionStrategy(dependencies => new DatabaseExecutionStrategy(dependencies,
                             settings.MaxRetryCount, TimeSpan.FromSeconds(settings.MaxRetryDelaySeconds))))
                 .UseSnakeCaseNamingConvention()
+                .ReplaceService<IHistoryRepository, PostgresMigrationHistoryRepository>()
                 .EnableSensitiveDataLogging(false)
                 .EnableDetailedErrors(environment.IsDevelopment());
         });
