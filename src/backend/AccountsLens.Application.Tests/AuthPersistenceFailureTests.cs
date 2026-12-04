@@ -53,7 +53,7 @@ public class AuthPersistenceFailureTests
         scope.ServiceProvider.GetRequiredService<AccountsLensDbContext>().SavingChanges +=
             (_, _) => throw new InvalidOperationException("Event save failed");
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.LogoutAsync(login.SessionId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.LogoutAsync(login.Session!.SessionId));
         Assert.False(sessions.Active);
     }
 

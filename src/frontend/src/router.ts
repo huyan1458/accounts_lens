@@ -16,6 +16,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, Component: Accounts },
       { path: accountPaths.starred, caseSensitive: true, Component: Accounts },
+      { path: accountPaths.ssh, caseSensitive: true, Component: Accounts },
       { path: accountPaths.platform, caseSensitive: true, Component: Accounts },
     ],
   },

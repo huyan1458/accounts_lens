@@ -19,6 +19,7 @@ import { getAccount, history, type Account, type Version } from '@/lib/api/accou
 import { platformName } from '@/features/accounts/platforms'
 import { CredentialDialog, type CredentialAction } from '@/features/accounts/CredentialDialog'
 import { kindLabel, changeLabel } from '@/features/accounts/versions'
+import { CredentialKind, VaultAccountKind } from '@/generated/enums.generated'
 
 export function AccountDetail({
   id,
@@ -47,6 +48,7 @@ export function AccountDetail({
     meta: { errorPresentation: 'local' },
   })
   const a = query.data
+  const isSsh = a?.kind === VaultAccountKind.SshKey
   const outdated = versions.data?.items.some((v) => typeof v.isCurrent !== 'boolean')
   const data = outdated ? undefined : versions.data
   function purged() {
@@ -57,6 +59,7 @@ export function AccountDetail({
   }
   function row(v: Version) {
     const label = kindLabel[v.kind] + ' · 第 ' + v.revision + ' 版'
+    const pair = v.kind === CredentialKind.SshKeyPair
     return (
       <div className="version" key={v.id}>
         <div>
@@ -66,13 +69,22 @@ export function AccountDetail({
           </small>
         </div>
         <div>
+          {pair && (
+            <Button
+              type="link"
+              aria-label={'查看公钥 · 第 ' + v.revision + ' 版'}
+              onClick={() => setAction({ type: 'public', version: v })}
+            >
+              查看公钥
+            </Button>
+          )}
           {v.change !== 'removed' && (
             <Button
               type="link"
-              aria-label={'查看' + label}
+              aria-label={pair ? '查看私钥 · 第 ' + v.revision + ' 版' : '查看' + label}
               onClick={() => setAction({ type: 'show', version: v })}
             >
-              查看明文
+              {pair ? '查看私钥' : '查看明文'}
             </Button>
           )}
           {!v.isCurrent && (
@@ -90,7 +102,13 @@ export function AccountDetail({
     )
   }
   return (
-    <Modal open title="账号详情" width={620} footer={null} onCancel={close}>
+    <Modal
+      open
+      title={isSsh ? 'SSH 密钥详情' : '账号详情'}
+      width={620}
+      footer={null}
+      onCancel={close}
+    >
       {query.isError && <QueryError error={query.error} onRetry={() => void query.refetch()} />}
       {query.isPending && <Skeleton active />}
       {a && (
@@ -100,28 +118,43 @@ export function AccountDetail({
             size="small"
             items={[
               { label: '显示名称', children: a.displayName },
-              { label: '账号类型', children: platformName(a.provider) },
-              { label: '登录名', children: a.maskedLoginName },
-              { label: '密码', children: a.hasPassword ? '已设置' : '未设置' },
-              {
-                label: '双重验证',
-                children: a.hasTotp ? (
-                  <Space>
-                    已启用
-                    <Button type="link" size="small" onClick={() => setAction({ type: 'code' })}>
-                      查看验证码
-                    </Button>
-                  </Space>
-                ) : (
-                  '未启用'
-                ),
-              },
+              ...(isSsh
+                ? [
+                    {
+                      label: 'SHA256 指纹',
+                      children: (
+                        <code style={{ overflowWrap: 'anywhere' }}>{a.sshFingerprint}</code>
+                      ),
+                    },
+                  ]
+                : [
+                    { label: '账号类型', children: a.provider && platformName(a.provider) },
+                    { label: '登录名', children: a.maskedLoginName },
+                    { label: '密码', children: a.hasPassword ? '已设置' : '未设置' },
+                    {
+                      label: '双重验证',
+                      children: a.hasTotp ? (
+                        <Space>
+                          已启用
+                          <Button
+                            type="link"
+                            size="small"
+                            onClick={() => setAction({ type: 'code' })}
+                          >
+                            查看验证码
+                          </Button>
+                        </Space>
+                      ) : (
+                        '未启用'
+                      ),
+                    },
+                  ]),
               { label: '创建时间', children: new Date(a.createdAt).toLocaleString('zh-CN') },
               { label: '更新时间', children: new Date(a.updatedAt).toLocaleString('zh-CN') },
             ]}
           />
           <Button className="edit-account" onClick={() => edit(a)}>
-            编辑账号
+            {isSsh ? '编辑 SSH 密钥' : '编辑账号'}
           </Button>
         </>
       )}

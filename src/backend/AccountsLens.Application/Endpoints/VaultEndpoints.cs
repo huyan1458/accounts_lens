@@ -26,6 +26,7 @@ internal static class VaultEndpoints
         group.MapGet("/{id:guid}/history", HistoryAsync);
         group.MapPost("/unlock", UnlockAsync).WithRequestValidation<UnlockVault>();
         group.MapPost("/{id:guid}/credentials/{versionId:guid}/reveal", RevealAsync);
+        group.MapGet("/{id:guid}/credentials/{versionId:guid}/ssh-public-key", GetSshPublicKeyAsync);
         group.MapPost("/{id:guid}/totp/code", CodeAsync);
         group.MapDelete("/{id:guid}/history/{versionId:guid}", PurgeAsync)
             .WithMetadata(new VaultWriteEndpoint());
@@ -79,6 +80,10 @@ internal static class VaultEndpoints
     private static async Task<IResult> RevealAsync(Guid id, Guid versionId, ICurrentUser user, VaultService service,
         CancellationToken cancellationToken) =>
         ApiResults.Ok(await service.RevealAsync(user.UserId!.Value, id, versionId, cancellationToken));
+
+    private static async Task<IResult> GetSshPublicKeyAsync(Guid id, Guid versionId, ICurrentUser user,
+        VaultService service, CancellationToken cancellationToken) =>
+        ApiResults.Ok(await service.GetSshPublicKeyAsync(user.UserId!.Value, id, versionId, cancellationToken));
 
     private static async Task<IResult> CodeAsync(Guid id, ICurrentUser user, VaultService service,
         CancellationToken cancellationToken) =>

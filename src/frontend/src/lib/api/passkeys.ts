@@ -7,7 +7,7 @@ const path = '/api/v1/auth/passkeys'
 export type Passkey = { id: string; name: string; createdAt: string; lastUsedAt?: string }
 type Options<T> = { flowId: string; publicKey: T }
 
-export function usePasskeysEnabled() {
+export function usePasskeysStatus() {
   const supported =
     typeof PublicKeyCredential !== 'undefined' &&
     typeof PublicKeyCredential.parseRequestOptionsFromJSON === 'function' &&
@@ -22,6 +22,11 @@ export function usePasskeysEnabled() {
     queryFn: ({ signal }) =>
       apiRequest<{ enabled: boolean }>(path + '/status', { auth: 'public', signal }),
   })
+  return { supported, status }
+}
+
+export function usePasskeysEnabled() {
+  const { supported, status } = usePasskeysStatus()
   return supported && status.data?.enabled === true
 }
 

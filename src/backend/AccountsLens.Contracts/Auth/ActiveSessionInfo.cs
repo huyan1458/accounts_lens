@@ -5,3 +5,5 @@ public sealed record ActiveSessionInfo(Guid Id, DateTimeOffset CreatedAt, DateTi
     string? Browser = null, DateTimeOffset? LastActiveAt = null);
 
 public sealed record RevokeSessionRequest(Guid Id);
+
+public sealed record RevokeOtherSessionsResponse(int RevokedCount);

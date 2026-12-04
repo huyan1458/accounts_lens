@@ -11,6 +11,7 @@ export type CredentialChange = (typeof CredentialChange)[keyof typeof Credential
 export const CredentialKind = {
   LoginName: 'loginName',
   Password: 'password',
+  SshKeyPair: 'sshKeyPair',
   Totp: 'totp',
 } as const
 
@@ -37,3 +38,10 @@ export const UserRole = {
 } as const
 
 export type UserRole = (typeof UserRole)[keyof typeof UserRole]
+
+export const VaultAccountKind = {
+  SshKey: 'sshKey',
+  Website: 'website',
+} as const
+
+export type VaultAccountKind = (typeof VaultAccountKind)[keyof typeof VaultAccountKind]

@@ -12,10 +12,13 @@ public interface IAuthService
 {
     /// <summary>
     /// 凭据无效时保存 LoginFailed 事件并返回 null。
-    /// 成功时创建会话、保存 LoginSucceeded 事件并返回登录结果。
+    /// 密码正确时返回 TOTP 挑战，或创建会话并记录登录成功。
     /// </summary>
-    Task<LoginResult?> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default,
+    Task<PasswordLoginResult?> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default,
         IPAddress? remoteAddress = null, SessionClient? client = null);
+
+    Task<LoginResult> CompleteTotpLoginAsync(CompleteTotpLoginRequest request,
+        IPAddress? remoteAddress, SessionClient? client, CancellationToken cancellationToken);
 
     /// <summary>
     /// 使会话失效并记录 Logout 安全事件。
@@ -27,13 +30,28 @@ public interface IAuthService
     /// </summary>
     Task<CurrentUserResponse?> GetCurrentUserAsync(CancellationToken cancellationToken = default);
 
+    Task<PasswordChangeResult> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken);
+
     Task<IReadOnlyList<ActiveSessionInfo>> ListActiveSessionsAsync(Guid userId, string currentSessionId,
         CancellationToken cancellationToken);
 
     Task<SessionRevocation> RevokeOtherSessionAsync(Guid userId, string currentSessionId, Guid id,
         CancellationToken cancellationToken);
 
-    Task RevokeOtherSessionsAsync(Guid userId, string currentSessionId, CancellationToken cancellationToken);
+    Task<int> RevokeOtherSessionsAsync(Guid userId, string currentSessionId, CancellationToken cancellationToken);
 }
 
+public sealed record PasswordLoginResult(LoginResult? Session = null, LoginTotpChallenge? Challenge = null);
+
 public sealed record LoginResult(string SessionId, CurrentUserResponse User);
+
+public sealed record PasswordChangeResult(PasswordChangeStatus Status, int RevokedCount = 0);
+
+public enum PasswordChangeStatus
+{
+    Changed,
+    SessionRevocationIncomplete,
+    IncorrectPassword,
+    RateLimited,
+    UserNotFound
+}

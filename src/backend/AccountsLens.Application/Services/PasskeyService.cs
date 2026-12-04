@@ -117,7 +117,10 @@ internal sealed class PasskeyService(PasskeySite site, PasskeyChallenges flows, 
         CancellationToken ct)
     {
         var user = await VerifyAsync(PasskeyPurpose.Login, request, ct);
-        if (user != null) return await auth.CreateSessionAsync(user, LoginMethod.Passkey, remoteAddress, client, ct);
+        if (user != null && await auth.CreateSessionAsync(user, LoginMethod.Passkey, remoteAddress, client, ct) is { } login)
+        {
+            return login;
+        }
         await events.SecurityAsync(SecurityEventType.LoginFailed, EventResult.Denied, cancellationToken: ct);
         await keys.SaveAsync(ct);
         throw new ApiException(HttpStatusCode.Unauthorized, ErrorCode.InvalidCredentials, Invalid().Message);

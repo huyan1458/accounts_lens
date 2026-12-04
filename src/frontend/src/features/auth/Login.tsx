@@ -1,28 +1,42 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { passkeyLogin, usePasskeysEnabled } from '@/lib/api/passkeys'
-import { Button, Form, Input } from 'antd'
-import { useMutation } from '@tanstack/react-query'
+import { Button, Flex, Form, Input } from 'antd'
 import { Brand, Icon } from '@/components/Brand'
 import { Divider, Prompt, TerminalArt } from '@/components/Terminal'
 import { QueryError } from '@/components/QueryError'
-import { login, type User } from '@/lib/api/auth'
+import { TotpCodeField } from '@/features/auth/TotpCodeField'
+import { completeTotpLogin, login, type PasswordLoginResult, type User } from '@/lib/api/auth'
+
+interface PasswordCredentials {
+  email: string
+  password: string
+}
 
 export function Login({ enter }: { enter: (user: User) => void }) {
-  const [form] = Form.useForm<{ email: string; password: string }>()
+  const [form] = Form.useForm<PasswordCredentials>()
   const enabled = usePasskeysEnabled()
   const active = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   const signedIn = useEffectEvent(enter)
-  const submit = useMutation({
-    mutationFn: () => login(form.getFieldsValue()),
-    gcTime: 0,
-    meta: { errorPresentation: 'local' },
-    onSuccess: enter,
-  })
-  useEffect(() => () => active.current?.abort(), [])
+  const passwordRequest = useRef<AbortController | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [challengeId, setChallengeId] = useState<string>()
+  useEffect(
+    () => () => {
+      active.current?.abort()
+      passwordRequest.current?.abort()
+    },
+    [],
+  )
   useEffect(() => {
-    if (!enabled || submit.isPending || !PublicKeyCredential.isConditionalMediationAvailable) return
+    if (
+      !enabled ||
+      submitting ||
+      challengeId ||
+      !PublicKeyCredential.isConditionalMediationAvailable
+    )
+      return
     let timer: number | undefined
     let controller: AbortController | undefined
     let disposed = false
@@ -66,14 +80,13 @@ export function Login({ enter }: { enter: (user: User) => void }) {
       controller?.abort()
       if (active.current === controller) active.current = null
     }
-  }, [enabled, submit.isPending])
+  }, [enabled, submitting, challengeId])
   async function explicit() {
     active.current?.abort()
     const controller = new AbortController()
     active.current = controller
     setBusy(true)
     setError(undefined)
-    submit.reset()
     try {
       const user = await passkeyLogin(controller.signal)
       if (!controller.signal.aborted) enter(user)
@@ -86,6 +99,31 @@ export function Login({ enter }: { enter: (user: User) => void }) {
       }
     }
   }
+  async function submitPassword(request: (signal: AbortSignal) => Promise<PasswordLoginResult>) {
+    if (passwordRequest.current || busy) return
+    active.current?.abort()
+    active.current = null
+    const controller = new AbortController()
+    passwordRequest.current = controller
+    setSubmitting(true)
+    setError(undefined)
+    try {
+      const result = await request(controller.signal)
+      if (controller.signal.aborted) return
+      if ('challengeId' in result) {
+        form.setFieldValue('password', undefined)
+        setChallengeId(result.challengeId)
+      } else {
+        enter(result)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setError(error)
+    } finally {
+      passwordRequest.current = null
+      if (!controller.signal.aborted) setSubmitting(false)
+    }
+  }
+
   return (
     <main className="login">
       <Brand />
@@ -98,68 +136,117 @@ export function Login({ enter }: { enter: (user: User) => void }) {
         <div>
           <h1>
             <Prompt />
-            欢迎回来
+            {challengeId ? '两步验证' : '欢迎回来'}
           </h1>
-          <p>登录你的 Accounts Lens</p>
+          <p>
+            {challengeId ? '请输入验证器中 Accounts Lens 的动态验证码。' : '登录你的 Accounts Lens'}
+          </p>
 
-          <Form
-            form={form}
-            layout="vertical"
-            size="large"
-            requiredMark={false}
-            disabled={submit.isPending || busy}
-            onFinish={() => {
-              active.current?.abort()
-              active.current = null
-              setError(undefined)
-              submit.mutate()
-            }}
-          >
-            {enabled && (
-              <>
-                <Button
-                  block
-                  loading={busy}
-                  icon={<Icon name="lock-keyhole" />}
-                  onClick={() => void explicit()}
-                >
-                  使用通行密钥登录
-                </Button>
-                <Divider>或使用密码</Divider>
-              </>
-            )}
-            {error != null && <QueryError error={error} />}
-            {submit.error && <QueryError error={submit.error} />}
-            <Form.Item
-              label="邮箱"
-              name="email"
-              rules={[{ required: true, type: 'email', message: '请输入有效的邮箱地址' }]}
+          {challengeId ? (
+            <TotpLoginForm
+              submitting={submitting}
+              error={error}
+              onSubmit={(code) =>
+                void submitPassword((signal) => completeTotpLogin(challengeId, code, signal))
+              }
+              onBack={() => {
+                setError(undefined)
+                setChallengeId(undefined)
+              }}
+            />
+          ) : (
+            <Form<PasswordCredentials>
+              form={form}
+              layout="vertical"
+              size="large"
+              requiredMark={false}
+              disabled={submitting || busy}
+              onFinish={(values) => void submitPassword((signal) => login(values, signal))}
             >
-              <Input
-                autoComplete={enabled ? 'username webauthn' : 'username'}
-                inputMode="email"
-                prefix={<Icon name="user" />}
-                placeholder="请输入邮箱"
-              />
-            </Form.Item>
-            <Form.Item
-              label="密码"
-              name="password"
-              rules={[{ required: true, message: '请输入密码' }]}
-            >
-              <Input.Password
-                autoComplete="current-password"
-                prefix={<Icon name="lock-keyhole" />}
-                placeholder="请输入密码"
-              />
-            </Form.Item>
-            <Button block type="primary" htmlType="submit" loading={submit.isPending}>
-              <Prompt />
-              登录
-            </Button>
-          </Form>
+              {enabled && (
+                <>
+                  <Button
+                    block
+                    loading={busy}
+                    icon={<Icon name="lock-keyhole" />}
+                    onClick={() => void explicit()}
+                  >
+                    使用通行密钥登录
+                  </Button>
+                  <Divider>或使用密码</Divider>
+                </>
+              )}
+              {error != null && <QueryError error={error} />}
+              <Form.Item
+                label="邮箱"
+                name="email"
+                rules={[{ required: true, type: 'email', message: '请输入有效的邮箱地址' }]}
+              >
+                <Input
+                  autoComplete={enabled ? 'username webauthn' : 'username'}
+                  inputMode="email"
+                  prefix={<Icon name="user" />}
+                  placeholder="请输入邮箱"
+                />
+              </Form.Item>
+              <Form.Item
+                label="密码"
+                name="password"
+                rules={[{ required: true, message: '请输入密码' }]}
+              >
+                <Input.Password
+                  autoComplete="current-password"
+                  prefix={<Icon name="lock-keyhole" />}
+                  placeholder="请输入密码"
+                />
+              </Form.Item>
+              <Button block type="primary" htmlType="submit" loading={submitting}>
+                <Prompt />
+                登录
+              </Button>
+            </Form>
+          )}
         </div>
       </section>
     </main>
+  )
+}
+
+function TotpLoginForm({
+  submitting,
+  error,
+  onBack,
+  onSubmit,
+}: {
+  submitting: boolean
+  error: unknown
+  onBack: () => void
+  onSubmit: (code: string) => void
+}) {
+  const [form] = Form.useForm<{ code: string }>()
+  return (
+    <Form
+      form={form}
+      layout="vertical"
+      size="large"
+      disabled={submitting}
+      requiredMark={false}
+      clearOnDestroy
+      onFinish={({ code }) => {
+        form.setFieldValue('code', undefined)
+        onSubmit(code)
+      }}
+    >
+      {error != null && <QueryError error={error} />}
+      <TotpCodeField autoFocus />
+      <Flex vertical gap="small">
+        <Button block type="primary" htmlType="submit" loading={submitting}>
+          验证并登录
+        </Button>
+        <Button block type="text" onClick={onBack}>
+          返回密码登录
+        </Button>
+      </Flex>
+    </Form>
   )
 }

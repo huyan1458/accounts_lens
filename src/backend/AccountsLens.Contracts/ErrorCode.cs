@@ -52,5 +52,11 @@ public enum ErrorCode
     VaultAccountNotFound,
     VaultCredentialNotFound,
     VaultCredentialInUse,
-    SessionNotFound
+    SessionNotFound,
+    InvalidTotpCode,
+    TotpFlowInvalid,
+    LoginTotpUnavailable,
+
+    /// <summary>密码已提交，但未确认其他会话全部撤销（503）。</summary>
+    SessionRevocationIncomplete
 }

@@ -50,8 +50,9 @@ Leaving this unset disables enrollment and authentication with passkeys.
 
 The hostname becomes the WebAuthn RP ID. Keep it stable across deployments.
 Use a browser supporting the WebAuthn JSON methods. Sign in with your password,
-open the lock beside your name and add a passkey. Adding or removing a key
-requires your site password. Removing a binding leaves the device copy intact.
+open the profile dialog (个人主页) from the sidebar or drawer, and add a passkey
+under Password Management (密码管理). Adding or removing a key requires your site
+password. Removing a binding leaves the device copy intact.
 Keep password access for recovery and domain changes. A new login always starts
 with the vault locked. Either verification method grants five minutes in that session.
 
@@ -62,6 +63,9 @@ through the deployment secret store. For a new vault, generate 32 random bytes
 privately and encode them as Base64. Use the same key across all API instances
 and restarts. Keep the key backup separate from PostgreSQL. Without a key,
 authenticated vault requests return 503. An invalid key prevents startup.
+
+Site login TOTP also uses this key. Keep it available wherever password login
+is served after users enroll. See [Login TOTP](../specs/features/login-totp.md).
 
 When upgrading, copy the original `Vault:Keys:<key-id>` value used to encrypt
 existing credentials and write receipts into `Vault:Key` (`Vault__Key` in

@@ -1,7 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Descriptions, Empty, Modal, Popconfirm, Skeleton, Space, Tabs, Tag } from 'antd'
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Empty,
+  Modal,
+  Popconfirm,
+  Skeleton,
+  Space,
+  Tabs,
+  Tag,
+} from 'antd'
 import { Icon } from '@/components/Brand'
 import { QueryError } from '@/components/QueryError'
+import { LoginTotpSettings } from '@/features/auth/LoginTotpSettings'
+import { PasskeySettings } from '@/features/auth/PasskeySettings'
+import { PasswordSettings } from '@/features/auth/PasswordSettings'
 import type { LoginMethod, UserRole } from '@/generated/enums.generated'
 import {
   getProfile,
@@ -26,9 +40,11 @@ function LocalTime({ value }: { value: string }) {
   return <time dateTime={value}>{dateTime.format(new Date(value))}</time>
 }
 
+const activeSessionsKey = (userId: string) => ['active-sessions', userId]
+
 function ActiveSessions({ userId }: { userId: string }) {
   const client = useQueryClient()
-  const queryKey = ['active-sessions', userId]
+  const queryKey = activeSessionsKey(userId)
   const sessions = useQuery({
     queryKey,
     queryFn: ({ signal }) => listSessions(signal),
@@ -37,7 +53,11 @@ function ActiveSessions({ userId }: { userId: string }) {
   })
   const hasOtherSessions = sessions.data?.some((session) => !session.isCurrent) ?? false
   const revoke = useMutation({
-    mutationFn: (id: string | null) => (id === null ? revokeOtherSessions() : revokeSession(id)),
+    mutationFn: async (id: string | null) => {
+      if (id === null) return revokeOtherSessions()
+      await revokeSession(id)
+      return undefined
+    },
     meta: { errorPresentation: 'local' },
     onSuccess: (_, id) => {
       client.setQueryData<ActiveSession[]>(queryKey, (previous) =>
@@ -50,7 +70,7 @@ function ActiveSessions({ userId }: { userId: string }) {
   return (
     <section className="profile-session-section">
       <div className="profile-session-heading">
-        <h3>有效会话</h3>
+        <h3 className="profile-panel-heading">有效会话</h3>
         {sessions.data && (
           <Space size={4} wrap>
             <Button
@@ -92,6 +112,13 @@ function ActiveSessions({ userId }: { userId: string }) {
         />
       )}
       {revoke.isError && <QueryError error={revoke.error} />}
+      {revoke.variables === null && revoke.data && (
+        <Alert
+          type="success"
+          title={`本次退出 ${revoke.data.revokedCount} 个其他会话。`}
+          showIcon
+        />
+      )}
       {sessions.data?.length === 0 && (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -100,7 +127,7 @@ function ActiveSessions({ userId }: { userId: string }) {
         />
       )}
       {!!sessions.data?.length && (
-        <ul className="profile-sessions" aria-label="有效会话列表" tabIndex={0}>
+        <ul className="profile-sessions" aria-label="有效会话列表">
           {sessions.data.map((session) => {
             const {
               id,
@@ -188,7 +215,7 @@ function LoginHistory({ logins }: { logins: Profile['recentLogins'] }) {
   return (
     <>
       <p className="profile-activity-note">最近 10 次成功登录</p>
-      <ol className="profile-logins" aria-label="最近登录记录" tabIndex={0}>
+      <ol className="profile-logins" aria-label="最近登录记录">
         {logins.map(({ occurredAt, method, sourceNetwork }, index) => (
           <li key={occurredAt + '-' + index}>
             <span className="profile-login-time">
@@ -208,7 +235,8 @@ function LoginHistory({ logins }: { logins: Profile['recentLogins'] }) {
   )
 }
 
-function ProfileTabs({ userId }: { userId: string }) {
+function ProfileTabs({ userId, open }: { userId: string; open: boolean }) {
+  const client = useQueryClient()
   const profile = useQuery({
     queryKey: ['profile', userId],
     queryFn: ({ signal }) => getProfile(signal),
@@ -216,62 +244,89 @@ function ProfileTabs({ userId }: { userId: string }) {
     meta: { errorPresentation: 'local' },
   })
   const data = profile.data
+  const feedback = profile.isError ? (
+    <QueryError
+      error={profile.error}
+      onRetry={() => void profile.refetch()}
+      retrying={profile.isFetching}
+    />
+  ) : profile.isPending ? (
+    <div role="status" aria-label="正在加载个人主页">
+      <Skeleton active />
+    </div>
+  ) : null
 
   return (
-    <>
-      {profile.isError && (
-        <QueryError
-          error={profile.error}
-          onRetry={() => void profile.refetch()}
-          retrying={profile.isFetching}
-        />
-      )}
-      <Tabs
-        defaultActiveKey="profile"
-        items={[
-          {
-            key: 'profile',
-            label: '个人资料',
-            children: data && (
-              <Descriptions
-                size="small"
-                colon={false}
-                column={{ xs: 1, sm: 2 }}
-                layout="vertical"
-                items={[
-                  { key: 'name', label: '显示名称', children: data.displayName },
-                  { key: 'email', label: '登录邮箱', children: data.email },
-                  { key: 'role', label: '角色', children: roles[data.role] ?? data.role },
-                  {
-                    key: 'created',
-                    label: '账号创建时间',
-                    children: <LocalTime value={data.createdAt} />,
-                  },
-                ]}
+    <Tabs
+      className="profile-tabs"
+      classNames={{ body: 'profile-tabs-body', content: 'profile-tab-content' }}
+      styles={{
+        item: { padding: '10px var(--profile-tab-padding)' },
+        content: { paddingInlineStart: 'var(--profile-panel-padding)' },
+      }}
+      tabPlacement="start"
+      tabBarGutter={4}
+      defaultActiveKey="profile"
+      items={[
+        {
+          key: 'profile',
+          label: '个人资料',
+          children: (
+            <>
+              {feedback}
+              {data && (
+                <Descriptions
+                  size="small"
+                  colon={false}
+                  column={{ xs: 1, sm: 2 }}
+                  layout="vertical"
+                  items={[
+                    { key: 'name', label: '显示名称', children: data.displayName },
+                    { key: 'email', label: '登录邮箱', children: data.email },
+                    { key: 'role', label: '角色', children: roles[data.role] ?? data.role },
+                    {
+                      key: 'created',
+                      label: '账号创建时间',
+                      children: <LocalTime value={data.createdAt} />,
+                    },
+                  ]}
+                />
+              )}
+            </>
+          ),
+        },
+        {
+          key: 'sessions',
+          label: '登录会话',
+          children: (
+            <>
+              <ActiveSessions userId={userId} />
+              <section className="profile-session-section">
+                <h3 className="profile-panel-heading">最近登录</h3>
+                {feedback}
+                {data && <LoginHistory logins={data.recentLogins} />}
+              </section>
+            </>
+          ),
+        },
+        {
+          key: 'password',
+          label: '密码管理',
+          destroyOnHidden: true,
+          children: open && (
+            <>
+              <PasswordSettings
+                onCompleted={() =>
+                  void client.invalidateQueries({ queryKey: activeSessionsKey(userId) })
+                }
               />
-            ),
-          },
-          {
-            key: 'sessions',
-            label: '登录会话',
-            children: (
-              <>
-                <ActiveSessions userId={userId} />
-                <section className="profile-session-section">
-                  <h3>最近登录</h3>
-                  {data && <LoginHistory logins={data.recentLogins} />}
-                </section>
-              </>
-            ),
-          },
-        ]}
-      />
-      {profile.isPending && (
-        <div role="status" aria-label="正在加载个人主页">
-          <Skeleton active />
-        </div>
-      )}
-    </>
+              <LoginTotpSettings userId={userId} />
+              <PasskeySettings />
+            </>
+          ),
+        },
+      ]}
+    />
   )
 }
 
@@ -288,13 +343,14 @@ export function ProfileDialog({
     <Modal
       open={open}
       title="个人主页"
-      width={620}
+      width={760}
       footer={null}
       onCancel={close}
       centered
       destroyOnHidden
+      classNames={{ container: 'profile-dialog-container', body: 'profile-dialog-body' }}
     >
-      <ProfileTabs userId={userId} />
+      <ProfileTabs userId={userId} open={open} />
     </Modal>
   )
 }

@@ -19,4 +19,10 @@ internal static class VaultErrors
 
     public static ApiException RevisionConflict() =>
         new(HttpStatusCode.Conflict, ErrorCode.ConcurrencyConflict, "账号已修改，请刷新后重试");
+
+    public static ApiException InvalidSshKeyPair() =>
+        new(HttpStatusCode.BadRequest, ErrorCode.InvalidRequest, "请输入有效且配对的 SSH 公钥和私钥");
+
+    public static ApiException InvalidAccountFields() =>
+        new(HttpStatusCode.BadRequest, ErrorCode.InvalidRequest, "提交的字段与条目类型不符");
 }

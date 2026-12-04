@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using AccountsLens.Application.Auth;
 using AccountsLens.Application.Persistence;
 using AccountsLens.Application.Tests.Support;
+using AccountsLens.Contracts.Vault;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -23,6 +24,88 @@ public class VaultFlowTests
     private const string FirstSeed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
     private const string SecondSeed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA";
     private const string LoginName = "private-identity@example.test";
+
+    [PostgresFact]
+    public async Task SshKeyPairRotatesAtomicallyAndOnlyThePrivateKeyRequiresUnlock()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (settings, _) = Settings();
+        await using var app = new ApplicationProcess(database.ConnectionString, environmentOverrides: settings);
+        await app.WaitUntilListeningAsync();
+        await AddUserAsync(database, "owner@example.test");
+        await AddUserAsync(database, "other@example.test");
+        var owner = await LoginAsync(app, "owner@example.test");
+        var other = await LoginAsync(app, "other@example.test");
+        var secondSession = await LoginAsync(app, "owner@example.test");
+        var first = CreateSshKeyFixture();
+        var second = CreateSshKeyFixture();
+        const string accounts = "/api/v1/accounts";
+        var create = new { kind = "sshKey", displayName = "Workstation", sshKey = first.Pair };
+        await AssertErrorAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.BadRequest, "INVALID_REQUEST",
+            new { create.kind, create.displayName, sshKey = new { publicKey = first.Pair.PublicKey } });
+        await AssertErrorAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.BadRequest, "INVALID_REQUEST",
+            new { create.kind, create.displayName, sshKey = new { first.Pair.PublicKey, privateKey = "invalid" } });
+        await AssertErrorAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.BadRequest, "INVALID_REQUEST",
+            new { create.kind, create.displayName, create.sshKey, provider = "github" });
+        var created = await SendAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.Created, create, "ssh-create");
+        var replay = await SendAsync(app, owner, HttpMethod.Post, accounts, HttpStatusCode.Created, create, "ssh-create");
+        Assert.Equal(created.GetRawText(), replay.GetRawText());
+        var account = $"{accounts}/{created.GetProperty("id").GetGuid()}";
+        var summary = (await SendAsync(app, owner, HttpMethod.Get, accounts, HttpStatusCode.OK)).GetProperty("items")[0];
+        Assert.Equal("sshKey", summary.GetProperty("kind").GetString());
+        Assert.Equal(first.Fingerprint, summary.GetProperty("sshFingerprint").GetString());
+        Assert.False(summary.TryGetProperty("provider", out _));
+        Assert.False(summary.TryGetProperty("maskedLoginName", out _));
+        Assert.DoesNotContain("ssh-rsa", summary.GetRawText());
+        Assert.DoesNotContain("PRIVATE KEY", summary.GetRawText());
+
+        var initial = Assert.Single(await HistoryAsync(app, owner, account));
+        Assert.True(HasKind(initial, "sshKeyPair"));
+        var initialPrivate = VersionPath(account, initial);
+        var initialPublic = initialPrivate.Replace("/reveal", "/ssh-public-key");
+        Assert.Equal(first.Pair.PublicKey, (await SendAsync(app, owner, HttpMethod.Get, initialPublic,
+            HttpStatusCode.OK)).GetProperty("value").GetString());
+        await AssertErrorAsync(app, other, HttpMethod.Get, initialPublic, HttpStatusCode.NotFound,
+            "VAULT_CREDENTIAL_NOT_FOUND");
+        await AssertErrorAsync(app, owner, HttpMethod.Post, initialPrivate, HttpStatusCode.Forbidden, "VAULT_LOCKED");
+        await UnlockAsync(app, owner);
+        await AssertErrorAsync(app, secondSession, HttpMethod.Post, initialPrivate, HttpStatusCode.Forbidden, "VAULT_LOCKED");
+        await AssertErrorAsync(app, other, HttpMethod.Post, initialPrivate, HttpStatusCode.NotFound,
+            "VAULT_ACCOUNT_NOT_FOUND");
+        Assert.True(first.Pair.PrivateKey == (await SendAsync(app, owner, HttpMethod.Post, initialPrivate,
+            HttpStatusCode.OK)).GetProperty("value").GetString());
+        await AssertErrorAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.BadRequest, "INVALID_REQUEST",
+            new { expectedRevision = 1, loginName = "website-only" });
+        var rotate = new { expectedRevision = 1, sshKey = second.Pair };
+        await SendAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.OK, rotate, "ssh-rotate");
+        await SendAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.OK, rotate, "ssh-rotate");
+        await AssertErrorAsync(app, owner, HttpMethod.Patch, account, HttpStatusCode.Conflict,
+            "CONCURRENCY_CONFLICT", rotate);
+        var current = Assert.Single(await HistoryAsync(app, owner, account), item => item.GetProperty("isCurrent").GetBoolean());
+        Assert.Equal("replaced", current.GetProperty("change").GetString());
+        var detail = await SendAsync(app, owner, HttpMethod.Get, account, HttpStatusCode.OK);
+        Assert.Equal(second.Fingerprint, detail.GetProperty("sshFingerprint").GetString());
+        Assert.True(second.Pair.PrivateKey == (await SendAsync(app, owner, HttpMethod.Post, VersionPath(account, current),
+            HttpStatusCode.OK)).GetProperty("value").GetString());
+        Assert.Equal(first.Pair.PublicKey, (await SendAsync(app, owner, HttpMethod.Get, initialPublic,
+            HttpStatusCode.OK)).GetProperty("value").GetString());
+
+        Assert.Equal(2L, await database.ScalarAsync("""
+            SELECT COUNT(*) FROM vault_credential_versions WHERE kind = 'SshKeyPair'
+              AND payload IS NOT NULL AND ssh_public_key_payload IS NOT NULL
+              AND position(convert_to('PRIVATE KEY', 'UTF8') in payload) = 0
+              AND position(convert_to('ssh-rsa', 'UTF8') in ssh_public_key_payload) = 0
+            """));
+        await AssertErrorAsync(app, owner, HttpMethod.Delete, PurgePath(account, current), HttpStatusCode.Conflict,
+            "VAULT_CREDENTIAL_IN_USE");
+        await SendAsync(app, owner, HttpMethod.Delete, PurgePath(account, initial), HttpStatusCode.OK);
+        await AssertErrorAsync(app, owner, HttpMethod.Get, initialPublic, HttpStatusCode.NotFound,
+            "VAULT_CREDENTIAL_NOT_FOUND");
+        await AssertErrorAsync(app, owner, HttpMethod.Post, initialPrivate, HttpStatusCode.NotFound,
+            "VAULT_CREDENTIAL_NOT_FOUND");
+        Assert.DoesNotContain("PRIVATE KEY", app.Output);
+        Assert.DoesNotContain(first.Pair.PublicKey.Trim(), app.Output);
+    }
 
     [PostgresFact]
     public async Task StarsPersistAcrossSessionsAndRespectOwnershipAndRevisionWithoutAddingVersions()
@@ -323,6 +406,9 @@ public class VaultFlowTests
         var replay = await SendAsync(restarted, owner, HttpMethod.Post, "/api/v1/accounts", HttpStatusCode.Created,
             create, "same-key");
         Assert.Equal(account, $"/api/v1/accounts/{replay.GetProperty("id").GetGuid()}");
+        var migrated = await SendAsync(restarted, owner, HttpMethod.Get, account, HttpStatusCode.OK);
+        Assert.Equal("website", migrated.GetProperty("kind").GetString());
+        Assert.Equal(create.provider, migrated.GetProperty("provider").GetString());
         Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_accounts"));
         Assert.Equal(1L, await database.ScalarAsync("SELECT COUNT(*) FROM vault_write_receipts"));
         await AssertErrorAsync(restarted, owner, HttpMethod.Post, "/api/v1/accounts", HttpStatusCode.Conflict,
@@ -552,6 +638,40 @@ public class VaultFlowTests
         command.Parameters.AddWithValue("email", email);
         command.Parameters.AddWithValue("hash", PasswordHasher.Hash(UserPassword));
         await command.ExecuteNonQueryAsync();
+    }
+
+    private static (SshKeyPair Pair, string Fingerprint) CreateSshKeyFixture()
+    {
+        using var rsa = RSA.Create(2048);
+        using var data = new MemoryStream();
+        var publicKey = rsa.ExportParameters(false);
+        WriteField("ssh-rsa"u8);
+        WriteMpint(publicKey.Exponent!);
+        WriteMpint(publicKey.Modulus!);
+        var blob = data.ToArray();
+        return (new($"ssh-rsa {Convert.ToBase64String(blob)} integration-test\n",
+                rsa.ExportRSAPrivateKeyPem() + "\n"),
+            "SHA256:" + Convert.ToBase64String(SHA256.HashData(blob)).TrimEnd('='));
+
+        void WriteField(ReadOnlySpan<byte> field)
+        {
+            Span<byte> length = stackalloc byte[sizeof(uint)];
+            BinaryPrimitives.WriteUInt32BigEndian(length, (uint)field.Length);
+            data.Write(length);
+            data.Write(field);
+        }
+
+        void WriteMpint(byte[] number)
+        {
+            if ((number[0] & 0x80) != 0)
+            {
+                WriteField([0, .. number]);
+            }
+            else
+            {
+                WriteField(number);
+            }
+        }
     }
 
     private static async Task<string> LoginAsync(ApplicationProcess app, string email)

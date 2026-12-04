@@ -25,6 +25,7 @@
 | 账号、凭据版本、TOTP、解锁和历史清除 | [账号凭据库](features/vault.md) |
 | 通行密钥登录、管理、二次解锁 | [通行密钥](features/passkeys.md) |
 | 本站用户资料和近期成功登录 | [个人主页](features/profile.md) |
+| 本站密码登录的两步验证、验证器绑定和停用 | [登录 TOTP](features/login-totp.md) |
 
 新增业务领域时在 `features/` 下单独建文件并登记到上表。
 

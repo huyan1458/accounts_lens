@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-using System.Globalization;
 using System.Security.Cryptography;
 using AccountsLens.Contracts.Vault;
 
@@ -23,31 +21,15 @@ internal static class VaultTotp
     {
         var key = Decode(credential.Secret) ?? throw new CryptographicException("Invalid stored TOTP secret.");
         var step = now.ToUnixTimeSeconds() / credential.PeriodSeconds;
-        Span<byte> counter = stackalloc byte[sizeof(long)];
-        BinaryPrimitives.WriteInt64BigEndian(counter, step);
-
-        byte[] hash;
         try
         {
-            hash = credential.Algorithm switch
-            {
-                TotpAlgorithm.Sha1 => HMACSHA1.HashData(key, counter),
-                TotpAlgorithm.Sha256 => HMACSHA256.HashData(key, counter),
-                TotpAlgorithm.Sha512 => HMACSHA512.HashData(key, counter),
-                _ => throw new CryptographicException("Unsupported stored TOTP algorithm.")
-            };
+            var code = TotpCode.Compute(key, step, credential.Algorithm, credential.Digits);
+            return new VaultTotpCode(code, DateTimeOffset.FromUnixTimeSeconds((step + 1) * credential.PeriodSeconds));
         }
         finally
         {
             CryptographicOperations.ZeroMemory(key);
         }
-
-        var offset = hash[^1] & 0x0f;
-        var value = BinaryPrimitives.ReadInt32BigEndian(hash.AsSpan(offset, sizeof(int))) & int.MaxValue;
-        CryptographicOperations.ZeroMemory(hash);
-        var modulus = credential.Digits == 6 ? 1_000_000 : 100_000_000;
-        var code = (value % modulus).ToString($"D{credential.Digits}", CultureInfo.InvariantCulture);
-        return new VaultTotpCode(code, DateTimeOffset.FromUnixTimeSeconds((step + 1) * credential.PeriodSeconds));
     }
 
     private static byte[]? Decode(string? value)

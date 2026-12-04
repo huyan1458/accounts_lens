@@ -15,6 +15,9 @@ public static class ServiceCollectionExtensions
     {
         services.AddScoped(typeof(IServiceBase<,>), typeof(ServiceBase<,>));
         services.AddScoped<IEventService, EventService>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<VaultCryptography>();
+        services.AddScoped<LoginTotpService>();
         services.AddScoped<AuthService>();
         services.AddScoped<IAuthService>(sp => sp.GetRequiredService<AuthService>());
         services.AddScoped<IProfileRepository, ProfileRepository>();
@@ -35,8 +38,6 @@ public static class ServiceCollectionExtensions
         services.AddOptions<VaultOptions>().Bind(configuration.GetSection(VaultOptions.SectionName))
             .Validate(options => options.HasValidKey(), "Vault:Key must contain 32 bytes encoded as Base64.")
             .ValidateOnStart();
-        services.TryAddSingleton(TimeProvider.System);
-        services.AddSingleton<VaultCryptography>();
         services.AddScoped<VaultRepository>();
         services.AddScoped<VaultService>();
         services.AddScoped<VaultUnlockService>();

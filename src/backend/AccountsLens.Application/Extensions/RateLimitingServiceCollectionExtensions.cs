@@ -12,6 +12,7 @@ namespace AccountsLens.Application.Extensions;
 public static class RateLimitingServiceCollectionExtensions
 {
     public const string LoginPolicyName = "login";
+    internal const string LoginTotpPolicyName = "login-totp";
 
     public static IServiceCollection AddApplicationRateLimiting(this IServiceCollection services,
         IConfiguration configuration)
@@ -24,7 +25,7 @@ public static class RateLimitingServiceCollectionExtensions
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            foreach (var policy in new[] { LoginPolicyName, "passkey-options", "passkey-finish" })
+            foreach (var policy in new[] { LoginPolicyName, LoginTotpPolicyName, "passkey-options", "passkey-finish" })
                 options.AddPolicy(policy, context =>
                 {
                     var settings = context.RequestServices.GetRequiredService<IOptions<RateLimitOptions>>().Value;

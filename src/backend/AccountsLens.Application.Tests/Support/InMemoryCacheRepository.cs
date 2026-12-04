@@ -109,16 +109,20 @@ public sealed class InMemoryCacheRepository : ICacheRepository
         return Task.FromResult(result);
     }
 
-    public Task IndexAsync(string index, string member, TimeSpan ttl)
+    public Func<Task>? BeforeIndexWriteAsync { get; set; }
+    public bool FailIndexRead { get; set; }
+
+    public async Task IndexAsync(string index, string member, TimeSpan ttl)
     {
+        if (BeforeIndexWriteAsync is { } beforeWrite) await beforeWrite();
         var members = _indexes.GetOrAdd(index, _ => new ConcurrentDictionary<string, DateTimeOffset>());
         var expiresAt = DateTimeOffset.UtcNow.Add(ttl);
         members.AddOrUpdate(member, expiresAt, (_, existing) => existing > expiresAt ? existing : expiresAt);
-        return Task.CompletedTask;
     }
 
     public Task<string[]> ListIndexAsync(string index)
     {
+        if (FailIndexRead) throw new IOException("Simulated session index outage");
         var now = DateTimeOffset.UtcNow;
         return Task.FromResult(_indexes.TryGetValue(index, out var members)
             ? members.Where(entry => entry.Value > now).Select(entry => entry.Key).ToArray()

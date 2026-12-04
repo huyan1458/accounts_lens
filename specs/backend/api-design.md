@@ -104,14 +104,15 @@
 
 | `/api/v1/auth` 下的验收场景 | 结果 |
 | --- | --- |
-| POST `/login` 成功 | 创建 Redis 会话，设置 HttpOnly、Secure、SameSite=Lax Cookie，返回当前身份并记录登录成功 |
+| POST `/login` 密码正确且未启用 TOTP | 创建 Redis 会话，设置 HttpOnly、Secure、SameSite=Lax Cookie，返回当前身份并记录登录成功 |
+| POST `/login` 密码正确且已启用 TOTP | 返回 202 和短期挑战，不创建会话、不下发 Cookie。通过[登录 TOTP](../features/login-totp.md)验证才返回当前身份 |
 | 用户不存在或密码错误 | 应用服务保存失败事件并返回凭据无效结果。API 层统一映射为 401 + `INVALID_CREDENTIALS` 和“邮箱或密码错误”，不下发 Cookie |
 | GET `/me` | 返回数据库中的当前身份，无有效身份返回 401 |
 | POST `/logout` | 要求已认证，撤销会话、清除 Cookie 并记录登出事件。登出后原会话不能恢复身份 |
 
-本人有效会话的查看与撤销见[个人主页](../features/profile.md)。
+本人有效会话的查看与撤销及登录密码修改见[个人主页](../features/profile.md)。
 
-登录和登出成功响应均带 `Cache-Control: no-store`，成功后才写入或清除 Cookie。跨存储失败须验证以下行为。
+登录响应及登出成功响应带 `Cache-Control: no-store`，完成登录或登出后才写入或清除 Cookie。密码登录及 TOTP 相关端点均跳过通用幂等重放。跨存储失败须验证以下行为。
 
 - 创建会话后，登记或保存登录事件失败（含取消）时，独立尝试撤销新会话并传播原错误。补偿失败仅记录脱敏诊断，残留会话依赖过期回收。
 - 登出先撤销会话。事件写入失败仍返回错误，已撤销的会话保持失效，即使浏览器仍持有 Cookie。数据库提交结果未知时不自动重放。

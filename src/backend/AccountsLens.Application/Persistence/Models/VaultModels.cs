@@ -6,9 +6,11 @@ internal sealed class VaultAccount
 {
     public Guid Id { get; init; }
     public Guid OwnerId { get; init; }
-    public string Provider { get; set; } = null!;
+    public VaultAccountKind Kind { get; init; }
+    public string? Provider { get; set; }
     public string DisplayName { get; set; } = null!;
-    public string MaskedLoginName { get; set; } = null!;
+    public string? MaskedLoginName { get; set; }
+    public string? SshFingerprint { get; set; }
     public bool IsStarred { get; set; }
     public bool HasPassword { get; set; }
     public bool HasTotp { get; set; }
@@ -25,6 +27,7 @@ internal sealed class VaultCredentialVersion
     public CredentialChange Change { get; init; }
     public long Revision { get; init; }
     public byte[]? Payload { get; set; }
+    public byte[]? SshPublicKeyPayload { get; set; }
     public DateTimeOffset ChangedAt { get; init; }
     public Guid ChangedByUserId { get; init; }
 }

@@ -213,7 +213,22 @@ namespace AccountsLens.Application.Migrations
                         .HasColumnType("character varying(256)")
                         .HasColumnName("email");
 
+                    b.Property<Guid?>("LoginTotpBindingId")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid")
+                        .HasColumnName("login_totp_binding_id");
+
+                    b.Property<byte[]>("LoginTotpCiphertext")
+                        .HasColumnType("bytea")
+                        .HasColumnName("login_totp_ciphertext");
+
+                    b.Property<long?>("LoginTotpLastStep")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("login_totp_last_step");
+
                     b.Property<string>("PasswordHash")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")
@@ -270,8 +285,15 @@ namespace AccountsLens.Application.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_starred");
 
-                    b.Property<string>("MaskedLoginName")
+                    b.Property<string>("Kind")
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("Website")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("MaskedLoginName")
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)")
                         .HasColumnName("masked_login_name");
@@ -281,7 +303,6 @@ namespace AccountsLens.Application.Migrations
                         .HasColumnName("owner_id");
 
                     b.Property<string>("Provider")
-                        .IsRequired()
                         .HasMaxLength(48)
                         .HasColumnType("character varying(48)")
                         .HasColumnName("provider");
@@ -290,6 +311,11 @@ namespace AccountsLens.Application.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint")
                         .HasColumnName("revision");
+
+                    b.Property<string>("SshFingerprint")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("ssh_fingerprint");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -302,7 +328,10 @@ namespace AccountsLens.Application.Migrations
                         .IsDescending(false, true, true)
                         .HasDatabaseName("ix_vault_accounts_owner_updated_id");
 
-                    b.ToTable("vault_accounts", (string)null);
+                    b.ToTable("vault_accounts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_vault_accounts_kind_fields", "(kind = 'Website' AND provider IS NOT NULL AND masked_login_name IS NOT NULL AND ssh_fingerprint IS NULL) OR (kind = 'SshKey' AND provider IS NULL AND masked_login_name IS NULL AND ssh_fingerprint IS NOT NULL AND NOT has_password AND NOT has_totp)");
+                        });
                 });
 
             modelBuilder.Entity("AccountsLens.Application.Persistence.Models.VaultCredentialVersion", b =>
@@ -344,6 +373,10 @@ namespace AccountsLens.Application.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("revision");
 
+                    b.Property<byte[]>("SshPublicKeyPayload")
+                        .HasColumnType("bytea")
+                        .HasColumnName("ssh_public_key_payload");
+
                     b.HasKey("Id")
                         .HasName("pk_vault_credential_versions");
 
@@ -358,6 +391,8 @@ namespace AccountsLens.Application.Migrations
                     b.ToTable("vault_credential_versions", null, t =>
                         {
                             t.HasCheckConstraint("ck_vault_credential_versions_payload", "(change = 'Removed' AND payload IS NULL) OR (change IN ('Added', 'Replaced') AND payload IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_vault_credential_versions_ssh_public_key", "(kind = 'SshKeyPair' AND ssh_public_key_payload IS NOT NULL AND change <> 'Removed') OR (kind <> 'SshKeyPair' AND ssh_public_key_payload IS NULL)");
                         });
                 });
 

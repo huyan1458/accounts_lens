@@ -1,13 +1,15 @@
 import { passkeyUnlock, usePasskeysEnabled } from '@/lib/api/passkeys'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { Button, Form, Input, Modal, Spin } from 'antd'
+import { App, Button, Form, Input, Modal, Space, Spin } from 'antd'
 import { useMutation } from '@tanstack/react-query'
 import { QueryError } from '@/components/QueryError'
 import { Divider, Prompt } from '@/components/Terminal'
 import { AppError } from '@/lib/api/app-error'
 import { ErrorCode } from '@/generated/error-codes.generated'
+import { CredentialKind } from '@/generated/enums.generated'
 import {
   getTotpCode,
+  getSshPublicKey,
   purge,
   reveal,
   unlock,
@@ -17,7 +19,9 @@ import {
 import { TotpCode } from '@/features/accounts/TotpCode'
 import { kindLabel } from '@/features/accounts/versions'
 
-export type CredentialAction = { type: 'show' | 'purge'; version: Version } | { type: 'code' }
+export type CredentialAction =
+  | { type: 'show' | 'public' | 'purge'; version: Version }
+  | { type: 'code' }
 
 export function CredentialDialog({
   id,
@@ -31,9 +35,16 @@ export function CredentialDialog({
   purged?: () => void
 }) {
   const passkeys = usePasskeysEnabled()
+  const { message } = App.useApp()
   const { type } = action
   const deleting = type === 'purge'
   const generating = type === 'code'
+  const sshLabel =
+    !generating && !deleting && action.version.kind === CredentialKind.SshKeyPair
+      ? type === 'public'
+        ? '公钥'
+        : '私钥'
+      : undefined
   const [locked, setLocked] = useState(false)
   const [value, setValue] = useState<Credential | null>(null)
   const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null)
@@ -76,7 +87,8 @@ export function CredentialDialog({
           await purge(id, action.version.id, key.current, signal)
           if (!signal.aborted) purged?.()
         } else {
-          const result = await reveal(id, action.version.id, signal)
+          const read = type === 'public' ? getSshPublicKey : reveal
+          const result = await read(id, action.version.id, signal)
           if (!signal.aborted && !document.hidden) setValue(result)
         }
       } catch (error) {
@@ -127,7 +139,7 @@ export function CredentialDialog({
         type === 'code'
           ? '动态验证码'
           : (deleting ? '清除' : '查看') +
-            kindLabel[action.version.kind] +
+            (sshLabel ?? kindLabel[action.version.kind]) +
             ' · 第 ' +
             action.version.revision +
             ' 版'
@@ -173,7 +185,7 @@ export function CredentialDialog({
         <TotpCode code={code.code} expiresAt={code.expiresAt} refresh={refresh} />
       ) : value ? (
         <div>
-          <Divider>明文</Divider>
+          <Divider>{sshLabel ?? '明文'}</Divider>
           <pre className="credential-value">{value.totp?.secret ?? value.value}</pre>
           {value.totp && (
             <p className="params">
@@ -182,7 +194,23 @@ export function CredentialDialog({
             </p>
           )}
           <p>30 秒后自动隐藏。切换到其他标签页也会隐藏。</p>
-          <Button onClick={close}>立即隐藏</Button>
+          <Space>
+            {sshLabel && value.value && (
+              <Button
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(value.value!)
+                    void message.success('已复制' + sshLabel)
+                  } catch {
+                    void message.error('复制失败，请选中文本手动复制')
+                  }
+                }}
+              >
+                复制{sshLabel}
+              </Button>
+            )}
+            <Button onClick={close}>立即隐藏</Button>
+          </Space>
         </div>
       ) : request.isError ? (
         <Button onClick={() => request.mutate()}>重试</Button>

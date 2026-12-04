@@ -11,7 +11,7 @@
 | 主动登出 | 调用后端登出接口，清除内存身份和本地缓存 |
 | 会话失效 | 通过 `AppProviders.onSessionExpired` 清除身份并返回登录页。触发条件、缓存清理与并发处理见[请求错误处理](state-and-data.md#请求错误处理) |
 
-登录或身份恢复成功后，在恢复受保护查询前调用 `resetSessionExpiration(queryClient)`。验收时连续经历两次会话失效，每次只提示并跳转一次。
+密码登录需要 [TOTP](../features/login-totp.md) 时，先完成验证码验证再恢复身份。登录或身份恢复成功后，在恢复受保护查询前调用 `resetSessionExpiration(queryClient)`。验收时连续经历两次会话失效，每次只提示并跳转一次。
 
 ## 浏览器安全
 

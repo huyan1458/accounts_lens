@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using AccountsLens.Application.Api;
 using AccountsLens.Application.Auth;
+using AccountsLens.Application.Domain;
 using AccountsLens.Application.Events;
 using AccountsLens.Application.Persistence;
 using AccountsLens.Application.Persistence.Configurations;
@@ -76,6 +77,23 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         return result;
     }
 
+    public async Task<VaultCredentialValue> GetSshPublicKeyAsync(Guid ownerId, Guid accountId, Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        var key = await repository.FindSshPublicKeyAsync(ownerId, accountId, versionId, cancellationToken)
+            ?? throw VaultErrors.CredentialNotFound();
+        var plaintext = cryptography.Unprotect(key.Payload,
+            VaultCryptography.SshPublicKeyContext(ownerId, accountId, versionId, key.Revision));
+        try
+        {
+            return new VaultCredentialValue(CredentialKind.SshKeyPair, Encoding.UTF8.GetString(plaintext));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
     public async Task<VaultTotpCode> GenerateTotpAsync(Guid ownerId, Guid accountId, CancellationToken cancellationToken)
     {
         await RequireUnlockedAsync(ownerId, accountId, cancellationToken);
@@ -122,9 +140,10 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         {
             Id = accountId,
             OwnerId = ownerId,
+            Kind = request.Kind,
             Provider = request.Provider,
             DisplayName = request.DisplayName.Trim(),
-            MaskedLoginName = Mask(request.LoginName),
+            MaskedLoginName = request.LoginName is { } loginName ? Mask(loginName) : null,
             HasPassword = request.Password is not null,
             HasTotp = request.Totp is not null,
             Revision = 1,
@@ -133,15 +152,23 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         };
         repository.Add(account);
 
-        List<Guid> changed = [AppendText(account, ids.LoginName, CredentialKind.LoginName, request.LoginName, false)];
-        if (request.Password is not null)
+        var changed = new List<Guid>();
+        if (request.SshKey is { } pair)
         {
-            changed.Add(AppendText(account, ids.Password, CredentialKind.Password, request.Password, false));
+            changed.Add(AppendSshKeyPair(account, ids.SshKeyPair, pair, false));
         }
-
-        if (request.Totp is not null)
+        else
         {
-            changed.Add(AppendTotp(account, ids.Totp, request.Totp, false));
+            changed.Add(AppendText(account, ids.LoginName, CredentialKind.LoginName, request.LoginName, false));
+            if (request.Password is not null)
+            {
+                changed.Add(AppendText(account, ids.Password, CredentialKind.Password, request.Password, false));
+            }
+
+            if (request.Totp is not null)
+            {
+                changed.Add(AppendTotp(account, ids.Totp, request.Totp, false));
+            }
         }
 
         await AuditWriteAsync(AuditAction.VaultAccountCreated, accountId, changed, cancellationToken);
@@ -156,6 +183,13 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         if (account.Revision != request.ExpectedRevision)
         {
             throw VaultErrors.RevisionConflict();
+        }
+
+        var websiteFields = request.Provider is not null || request.LoginName is not null ||
+            request.Password is not null || request.Totp is not null;
+        if (account.Kind == VaultAccountKind.SshKey ? websiteFields : request.SshKey is not null)
+        {
+            throw VaultErrors.InvalidAccountFields();
         }
 
         var hadPassword = account.HasPassword;
@@ -191,6 +225,11 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         if (request.Totp is { } totp && (totp.Value is not null || hadTotp))
         {
             changed.Add(AppendTotp(account, ids.Totp, totp.Value, hadTotp));
+        }
+
+        if (request.SshKey is { } pair)
+        {
+            changed.Add(AppendSshKeyPair(account, ids.SshKeyPair, pair, true));
         }
 
         await AuditWriteAsync(AuditAction.VaultAccountUpdated, accountId, changed, cancellationToken);
@@ -244,7 +283,30 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         AppendVersion(account, id, CredentialKind.Totp,
             totp is null ? null : JsonSerializer.SerializeToUtf8Bytes(totp, ContractJson.Options), existed);
 
-    private Guid AppendVersion(VaultAccount account, Guid id, CredentialKind kind, byte[]? plaintext, bool existed)
+    private Guid AppendSshKeyPair(VaultAccount account, Guid id, SshKeyPair pair, bool existed)
+    {
+        account.SshFingerprint = SshKeyFormat.Fingerprint(pair.PublicKey, pair.PrivateKey)
+            ?? throw VaultErrors.InvalidSshKeyPair();
+        var publicKey = Protect(Encoding.UTF8.GetBytes(pair.PublicKey),
+            VaultCryptography.SshPublicKeyContext(account.OwnerId, account.Id, id, account.Revision));
+        return AppendVersion(account, id, CredentialKind.SshKeyPair, Encoding.UTF8.GetBytes(pair.PrivateKey),
+            existed, publicKey);
+    }
+
+    private byte[] Protect(byte[] plaintext, string context)
+    {
+        try
+        {
+            return cryptography.Protect(plaintext, context);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    private Guid AppendVersion(VaultAccount account, Guid id, CredentialKind kind, byte[]? plaintext, bool existed,
+        byte[]? sshPublicKeyPayload = null)
     {
         var version = new VaultCredentialVersion
         {
@@ -252,6 +314,7 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
             AccountId = account.Id,
             Kind = kind,
             Revision = account.Revision,
+            SshPublicKeyPayload = sshPublicKeyPayload,
             Change = plaintext is null ? CredentialChange.Removed :
                 existed ? CredentialChange.Replaced : CredentialChange.Added,
             ChangedAt = account.UpdatedAt,
@@ -260,15 +323,7 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
 
         if (plaintext is not null)
         {
-            try
-            {
-                version.Payload = cryptography.Protect(plaintext,
-                    VaultCryptography.CredentialContext(version, account.OwnerId));
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(plaintext);
-            }
+            version.Payload = Protect(plaintext, VaultCryptography.CredentialContext(version, account.OwnerId));
         }
 
         repository.Add(version);
@@ -352,9 +407,10 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
         return characters.MoveNext() ? $"{first}***" : "***";
     }
 
-    private sealed record RevisionIds(Guid LoginName, Guid Password, Guid Totp)
+    private sealed record RevisionIds(Guid LoginName, Guid Password, Guid Totp, Guid SshKeyPair)
     {
-        public static RevisionIds Create() => new(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        public static RevisionIds Create() =>
+            new(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
     }
 }
 

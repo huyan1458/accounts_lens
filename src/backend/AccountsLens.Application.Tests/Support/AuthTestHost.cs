@@ -3,6 +3,7 @@ using AccountsLens.Application.Auth;
 using AccountsLens.Application.Endpoints;
 using AccountsLens.Application.Extensions;
 using AccountsLens.Application.Idempotency;
+using AccountsLens.Application.Options;
 using AccountsLens.Application.Persistence;
 using AccountsLens.Application.Persistence.Caching;
 using AccountsLens.Application.Persistence.Models;
@@ -31,7 +32,7 @@ public static class AuthTestHost
 
     public static async Task<WebApplication> CreateAsync(
         IDictionary<string, string?>? settings = null, bool seedUser = true,
-        Action<WebApplication>? configureEndpoints = null)
+        Action<WebApplication>? configureEndpoints = null, TimeProvider? clock = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -62,7 +63,10 @@ public static class AuthTestHost
             options.UseInMemoryDatabase(databaseName));
         builder.Services.AddScoped(typeof(IRepository<,>), typeof(EfRepository<,>));
         builder.Services.AddSingleton<ICacheRepository, InMemoryCacheRepository>();
+        if (clock is not null)
+            builder.Services.AddSingleton(clock);
         builder.Services.AddApplicationServices();
+        builder.Services.Configure<VaultOptions>(builder.Configuration.GetSection(VaultOptions.SectionName));
         builder.Services.AddApplicationValidation();
         builder.Services.AddApplicationReverseProxy(builder.Configuration);
         builder.Services.AddApplicationAuth(builder.Configuration);
@@ -73,9 +77,9 @@ public static class AuthTestHost
         var app = builder.Build();
         app.UseApplicationForwardedHeaders();
         app.UseMiddleware<ApiExceptionMiddleware>();
-        app.UseMiddleware<OriginValidationMiddleware>();
         app.UseRouting();
         app.UseSensitiveResponseCachePolicy();
+        app.UseMiddleware<OriginValidationMiddleware>();
         app.UseRateLimiter();
         app.UseAuthentication();
         app.UseAuthorization();

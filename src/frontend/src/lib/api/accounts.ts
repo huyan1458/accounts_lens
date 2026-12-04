@@ -1,11 +1,18 @@
 import { apiRequest } from '@/lib/api/request'
-import type { CredentialChange, CredentialKind, TotpAlgorithm } from '@/generated/enums.generated'
+import type {
+  CredentialChange,
+  CredentialKind,
+  TotpAlgorithm,
+  VaultAccountKind,
+} from '@/generated/enums.generated'
 
 export interface Account {
   id: string
-  provider: string
+  kind?: VaultAccountKind
+  provider?: string
   displayName: string
-  maskedLoginName: string
+  maskedLoginName?: string
+  sshFingerprint?: string
   isStarred: boolean
   hasPassword: boolean
   hasTotp: boolean
@@ -13,13 +20,19 @@ export interface Account {
   createdAt: string
   updatedAt: string
 }
-export interface NewAccount {
+export interface SshKeyPair {
+  publicKey: string
+  privateKey: string
+}
+export interface WebsiteFields {
   provider: string
-  displayName: string
   loginName: string
   password?: string
   totp?: { secret: string; algorithm: TotpAlgorithm; digits: number; periodSeconds: number }
 }
+export type NewAccount =
+  | (WebsiteFields & { displayName: string; kind?: typeof VaultAccountKind.Website })
+  | { displayName: string; kind: typeof VaultAccountKind.SshKey; sshKey: SshKeyPair }
 const path = '/api/v1/accounts'
 export async function listAccounts(signal: AbortSignal) {
   const accounts = new Map<string, Account>()
@@ -50,7 +63,8 @@ export interface AccountChanges {
   loginName?: string
   isStarred?: boolean
   password?: { value: string | null }
-  totp?: { value: NonNullable<NewAccount['totp']> | null }
+  totp?: { value: NonNullable<WebsiteFields['totp']> | null }
+  sshKey?: SshKeyPair
 }
 export interface Version {
   id: string
@@ -64,7 +78,7 @@ export interface Version {
 export interface Credential {
   kind: CredentialKind
   value?: string
-  totp?: NewAccount['totp']
+  totp?: WebsiteFields['totp']
 }
 function accountPath(id: string) {
   return path + '/' + encodeURIComponent(id)
@@ -100,6 +114,12 @@ export function reveal(id: string, version: string, signal: AbortSignal) {
   return apiRequest<Credential>(
     accountPath(id) + '/credentials/' + encodeURIComponent(version) + '/reveal',
     { method: 'POST', signal, cache: 'no-store' },
+  )
+}
+export function getSshPublicKey(id: string, version: string, signal: AbortSignal) {
+  return apiRequest<Credential>(
+    accountPath(id) + '/credentials/' + encodeURIComponent(version) + '/ssh-public-key',
+    { signal, cache: 'no-store' },
   )
 }
 export function getTotpCode(id: string, signal: AbortSignal) {

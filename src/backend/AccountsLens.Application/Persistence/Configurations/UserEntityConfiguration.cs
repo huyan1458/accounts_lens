@@ -18,7 +18,11 @@ public class UserEntityConfiguration : IEntityTypeConfiguration<UserEntity>
         builder.HasIndex(e => e.Email).IsUnique();
 
         builder.Property(e => e.DisplayName).IsRequired().HasMaxLength(128);
-        builder.Property(e => e.PasswordHash).IsRequired().HasMaxLength(512);
+        // Reject a password change if another request replaced the hash after verification.
+        builder.Property(e => e.PasswordHash).IsRequired().HasMaxLength(512).IsConcurrencyToken();
+
+        builder.Property(e => e.LoginTotpBindingId).IsConcurrencyToken();
+        builder.Property(e => e.LoginTotpLastStep).IsConcurrencyToken();
 
         // 枚举以成员名字符串持久化，避免成员顺序调整破坏历史数据。
         builder.Property(e => e.Role)

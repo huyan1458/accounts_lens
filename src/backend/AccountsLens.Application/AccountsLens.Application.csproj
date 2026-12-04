@@ -26,6 +26,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="AccountsLens.Application.Tests"/>
         <ProjectReference Include="../AccountsLens.Contracts/AccountsLens.Contracts.csproj"/>
     </ItemGroup>
 

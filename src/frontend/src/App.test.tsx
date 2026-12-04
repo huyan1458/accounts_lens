@@ -103,6 +103,52 @@ it('opens a platform deep link after login and restores categories through histo
   expect(within(screen.getByRole('table')).getByText('工作邮箱')).toBeTruthy()
 })
 
+it('waits for the login TOTP before restoring the account route', async () => {
+  const verify = vi
+    .fn<(payload: unknown) => Response>()
+    .mockImplementationOnce(() =>
+      Response.json(
+        { succeed: false, code: 'INVALID_TOTP_CODE', message: '验证码错误或已使用' },
+        { status: 403 },
+      ),
+    )
+    .mockImplementationOnce(() => ok(user))
+  vi.stubGlobal('fetch', async (path: string, options?: RequestInit) => {
+    if (path.endsWith('/me')) return denied()
+    if (path.endsWith('/login'))
+      return Response.json(
+        { succeed: true, data: { challengeId: 'pending-login' } },
+        { status: 202 },
+      )
+    if (path.endsWith('/login/totp')) return verify(JSON.parse(String(options?.body)))
+    return list([item])
+  })
+  renderApp()
+
+  async function begin() {
+    await screen.findByRole('heading', { name: '欢迎回来' })
+    fill('邮箱', user.email)
+    fill('密码', 'test')
+    click('登录')
+    await screen.findByRole('heading', { name: '两步验证' })
+  }
+
+  await begin()
+  click('返回密码登录')
+  await screen.findByRole('heading', { name: '欢迎回来' })
+  expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('')
+  await begin()
+  expect(screen.queryByRole('navigation')).toBeNull()
+  fill('动态验证码', '123456')
+  click('验证并登录')
+  await screen.findByText('验证码错误或已使用')
+  expect(screen.queryByRole('navigation')).toBeNull()
+  fill('动态验证码', '012345')
+  click('验证并登录')
+  await screen.findByText('工作邮箱')
+  expect(verify).toHaveBeenLastCalledWith({ challengeId: 'pending-login', code: '012345' })
+})
+
 it('returns to login on each expired session and allows signing in again', async () => {
   let attempts = 0
   vi.stubGlobal('fetch', async (path: string) => {
@@ -416,7 +462,7 @@ it('offers TOTP only for configured accounts and dismisses it when the session e
   expect(screen.queryByRole('dialog', { name: '动态验证码' })).toBeNull()
 })
 
-function mockPasskeys(get: ReturnType<typeof vi.fn>) {
+function mockPasskeys(get: ReturnType<typeof vi.fn>, create?: ReturnType<typeof vi.fn>) {
   class Credential {
     static parseRequestOptionsFromJSON = (options: unknown) => options
     static parseCreationOptionsFromJSON = (options: unknown) => options
@@ -427,10 +473,54 @@ function mockPasskeys(get: ReturnType<typeof vi.fn>) {
   }
   vi.stubGlobal('PublicKeyCredential', Credential)
   const browser = Object.create(navigator)
-  Object.defineProperty(browser, 'credentials', { value: { get } })
+  Object.defineProperty(browser, 'credentials', { value: { get, create } })
   vi.stubGlobal('navigator', browser)
   return new Credential()
 }
+
+it('cancels pending passkey registration when leaving password management', async () => {
+  const create = vi.fn(
+    ({ signal }: CredentialCreationOptions) =>
+      new Promise((_, reject) =>
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+      ),
+  )
+  mockPasskeys(vi.fn(), create)
+  const fetch = vi.fn(async (path: string) => {
+    if (path === '/api/v1/auth/me') return ok(user)
+    if (path.startsWith('/api/v1/accounts?')) return list([item])
+    if (path === '/api/v1/auth/profile') return ok({ ...user, createdAt: item.updatedAt })
+    if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: true })
+    if (path === '/api/v1/auth/passkeys')
+      return ok([{ id: 'one', name: '笔记本', createdAt: item.updatedAt }])
+    if (path === '/api/v1/auth/passkeys/register/options')
+      return ok({ flowId: 'register', publicKey: {} })
+    throw Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  renderApp()
+
+  const trigger = await screen.findByRole('button', { name: /个人主页/ })
+  expect(screen.queryByRole('button', { name: '通行密钥' })).toBeNull()
+  fireEvent.click(trigger)
+  const tabs = await screen.findByRole('tablist')
+  const dialog = within(tabs.closest('[role="dialog"]')!)
+  const passwordTab = dialog.getByRole('tab', { name: '密码管理' })
+  fireEvent.click(passwordTab)
+  await dialog.findByText('笔记本')
+  fireEvent.click(dialog.getByRole('button', { name: '添加通行密钥' }))
+  fill('名称', '新通行密钥')
+  fill('本站登录密码', 'test')
+  click('确认添加')
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+
+  fireEvent.click(dialog.getByRole('tab', { name: '个人资料' }))
+  await waitFor(() => expect(create.mock.calls[0][0].signal?.aborted).toBe(true))
+  fireEvent.click(passwordTab)
+  fireEvent.click(await dialog.findByRole('button', { name: '添加通行密钥' }))
+  expect(dialog.getByLabelText<HTMLInputElement>('本站登录密码').value).toBe('')
+  expect(fetch).not.toHaveBeenCalledWith('/api/v1/auth/passkeys/register/finish', expect.anything())
+})
 
 it('cancels conditional selection for explicit passkey login and restores the account view', async () => {
   const get = vi.fn()

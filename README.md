@@ -10,7 +10,7 @@ Accounts Lens 的模板基线为 [dotnet-react-template @ 8af8489](https://githu
 - Docker Desktop（用于本地 PostgreSQL 和 Redis）
 - PowerShell 7（用于重命名回归和依赖恢复验证）
 
-可选启用[通行密钥](docs/configuration.md#passkeys)，用于登录和凭据库二次解锁。绑定入口在侧栏用户区。
+可选启用[通行密钥](docs/configuration.md#passkeys)，用于登录和凭据库二次解锁。在「个人主页」的「密码管理」中添加和管理通行密钥。
 
 ## 快速开始
 

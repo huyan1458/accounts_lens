@@ -756,6 +756,32 @@ select:-moz-autofill {
   text-align: center;
 }
 
+.profile-dialog-container {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 48px);
+}
+.profile-dialog-body {
+  flex: 1;
+  min-height: 0;
+}
+.profile-tabs,
+.profile-tabs-body,
+.profile-tab-content {
+  height: 100%;
+}
+.profile-tabs {
+  --profile-tab-padding: 14px;
+  --profile-panel-padding: 20px;
+  overflow-wrap: anywhere;
+}
+.profile-tab-content {
+  padding-inline-end: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 .profile-activity-note {
   color: var(--muted);
   font-size: 12px;
@@ -765,20 +791,9 @@ p.profile-activity-note {
 }
 .profile-logins,
 .profile-sessions {
-  max-height: min(33dvh, 280px);
   margin: 0;
-  padding: 0 6px 0 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  padding: 0;
   list-style: none;
-}
-.profile-sessions {
-  max-height: min(43dvh, 330px);
-}
-.profile-logins:focus-visible,
-.profile-sessions:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 2px;
 }
 .profile-sessions > li {
   display: flex;
@@ -816,9 +831,19 @@ p.profile-activity-note {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
-.profile-session-section h3 {
+.profile-password-section {
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.profile-panel-heading {
   margin: 0 0 5px;
   font-size: 14px;
+}
+.profile-panel-note {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-sans);
 }
 .profile-logins li {
   display: grid;
@@ -919,7 +944,19 @@ p.profile-activity-note {
     margin: 16px 0 10px;
   }
 }
+@media (max-width: 767px) {
+  .profile-dialog-container {
+    height: calc(100dvh - 24px);
+  }
+}
 @media (max-width: 480px) {
+  .ant-modal .profile-dialog-container {
+    padding-inline: 12px;
+  }
+  .profile-tabs {
+    --profile-tab-padding: 10px;
+    --profile-panel-padding: 12px;
+  }
   .profile-logins li {
     grid-template-columns: minmax(0, 1fr) auto;
   }

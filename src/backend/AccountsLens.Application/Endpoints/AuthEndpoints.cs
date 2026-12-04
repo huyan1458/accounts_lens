@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using AccountsLens.Application.Api;
 using AccountsLens.Application.Auth;
@@ -21,21 +22,26 @@ public static class AuthEndpoints
     {
         var group = versionGroup.MapGroup("/auth").WithTags("Auth");
         group.MapPost("/login", LoginAsync)
+            .WithMetadata(new SensitiveResponse(), new IdempotencyMiddleware.Bypass())
             .AllowAnonymous()
             .WithRequestValidation<LoginRequest>()
             .RequireRateLimiting(RateLimitingServiceCollectionExtensions.LoginPolicyName);
         group.MapPost("/logout", LogoutAsync).RequireAuthorization();
         group.MapGet("/me", MeAsync).RequireAuthorization();
         group.MapGet("/profile", ProfileAsync).RequireAuthorization().WithMetadata(new SensitiveResponse());
+        group.MapPost("/password", ChangePasswordAsync).RequireAuthorization()
+            .WithMetadata(new SensitiveResponse(), new IdempotencyMiddleware.Bypass())
+            .WithRequestValidation<ChangePasswordRequest>();
         var sessions = group.MapGroup("/sessions").RequireAuthorization()
             .WithMetadata(new SensitiveResponse(), new IdempotencyMiddleware.Bypass());
         sessions.MapGet("", ListSessionsAsync);
         sessions.MapPost("/revoke", RevokeSessionAsync).WithRequestValidation<RevokeSessionRequest>();
         sessions.MapPost("/revoke-others", RevokeOtherSessionsAsync);
+        group.MapLoginTotp();
         return versionGroup;
     }
 
-    private static async Task<IResult> LoginAsync(LoginRequest request, HttpContext httpContext,
+    internal static async Task<IResult> LoginAsync(LoginRequest request, HttpContext httpContext,
         IAuthService authService, IOptions<AuthOptions> authOptions,
         CancellationToken cancellationToken)
     {
@@ -47,7 +53,9 @@ public static class AuthEndpoints
                 "邮箱或密码错误");
         }
 
-        return SignedIn(result, httpContext, authOptions.Value);
+        return result.Challenge is { } challenge
+            ? ApiResults.Accepted(challenge)
+            : SignedIn(result.Session!, httpContext, authOptions.Value);
     }
 
     internal static IResult SignedIn(LoginResult result, HttpContext httpContext, AuthOptions options)
@@ -110,6 +118,31 @@ public static class AuthEndpoints
         return ApiResults.Ok(profile);
     }
 
+    private static async Task<IResult> ChangePasswordAsync(ChangePasswordRequest request,
+        HttpContext context, IAuthService authService, CancellationToken cancellationToken)
+    {
+        var result = await authService.ChangePasswordAsync(request, cancellationToken);
+        if (result.Status == PasswordChangeStatus.RateLimited)
+        {
+            context.Response.Headers.RetryAfter = AuthService.PasswordChangeWindowSeconds.ToString(
+                CultureInfo.InvariantCulture);
+            throw new ApiException(HttpStatusCode.TooManyRequests, ErrorCode.RateLimitExceeded,
+                "验证请求过于频繁，请稍后再试");
+        }
+
+        return result.Status switch
+        {
+            PasswordChangeStatus.Changed => ApiResults.Ok(new ChangePasswordResponse(result.RevokedCount)),
+            PasswordChangeStatus.SessionRevocationIncomplete => throw new ApiException(
+                HttpStatusCode.ServiceUnavailable, ErrorCode.SessionRevocationIncomplete,
+                "登录密码已修改，请到登录会话重试退出所有其他会话"),
+            PasswordChangeStatus.IncorrectPassword => throw new ApiException(HttpStatusCode.Forbidden,
+                ErrorCode.InvalidCredentials, "当前密码错误"),
+            _ => throw new ApiException(HttpStatusCode.Unauthorized, ErrorCode.AuthenticationRequired,
+                "未登录或会话已过期")
+        };
+    }
+
     private static async Task<IResult> ListSessionsAsync(ICurrentUser current, IAuthService authService,
         CancellationToken cancellationToken) =>
         ApiResults.Ok(await authService.ListActiveSessionsAsync(
@@ -133,7 +166,8 @@ public static class AuthEndpoints
     private static async Task<IResult> RevokeOtherSessionsAsync(ICurrentUser current, IAuthService authService,
         CancellationToken cancellationToken)
     {
-        await authService.RevokeOtherSessionsAsync(current.UserId!.Value, current.SessionId!, cancellationToken);
-        return ApiResults.Ok<object?>(null);
+        var revokedCount = await authService.RevokeOtherSessionsAsync(
+            current.UserId!.Value, current.SessionId!, cancellationToken);
+        return ApiResults.Ok(new RevokeOtherSessionsResponse(revokedCount));
     }
 }

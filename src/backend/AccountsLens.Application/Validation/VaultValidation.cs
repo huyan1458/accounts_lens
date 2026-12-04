@@ -16,14 +16,27 @@ internal sealed class CreateVaultAccountValidator : AbstractValidator<CreateVaul
 {
     public CreateVaultAccountValidator()
     {
-        RuleFor(request => request.Provider).NotEmpty().MaximumLength(48).Matches(VaultValidation.ProviderPattern)
-            .WithMessage("平台代码只能包含小写字母、数字和连字符");
         RuleFor(request => request.DisplayName).Must(VaultValidation.IsPrintable).MaximumLength(120)
             .WithMessage("请输入有效的显示名称");
-        RuleFor(request => request.LoginName).Must(VaultValidation.IsPrintable).MaximumLength(320)
-            .WithMessage("请输入有效的登录名");
-        RuleFor(request => request.Password).Length(1, 4096).When(request => request.Password is not null);
-        RuleFor(request => request.Totp!).SetValidator(new TotpCredentialValidator());
+        RuleFor(request => request.Kind).IsInEnum();
+        When(request => request.Kind == VaultAccountKind.Website, () =>
+        {
+            RuleFor(request => request.SshKey).Null().WithMessage("网站账号不能保存 SSH 密钥");
+            RuleFor(request => request.Provider).NotEmpty().MaximumLength(48).Matches(VaultValidation.ProviderPattern)
+                .WithMessage("平台代码只能包含小写字母、数字和连字符");
+            RuleFor(request => request.LoginName).Must(VaultValidation.IsPrintable).MaximumLength(320)
+                .WithMessage("请输入有效的登录名");
+            RuleFor(request => request.Password).Length(1, 4096).When(request => request.Password is not null);
+            RuleFor(request => request.Totp!).SetValidator(new TotpCredentialValidator());
+        });
+        When(request => request.Kind == VaultAccountKind.SshKey, () =>
+        {
+            RuleFor(request => request.SshKey!).NotNull().WithMessage("请提交 SSH 公钥和私钥")
+                .SetValidator(new SshKeyPairValidator());
+            RuleFor(request => request).Must(request => request.Provider is null && request.LoginName is null &&
+                request.Password is null && request.Totp is null)
+                .OverridePropertyName("kind").WithMessage("SSH 密钥条目不能包含网站账号字段");
+        });
     }
 }
 
@@ -43,10 +56,22 @@ internal sealed class UpdateVaultAccountValidator : AbstractValidator<UpdateVaul
             .When(request => request.Password?.Value is not null);
         RuleFor(request => request.Totp!.Value!).SetValidator(new TotpCredentialValidator())
             .When(request => request.Totp?.Value is not null);
+        RuleFor(request => request.SshKey!).SetValidator(new SshKeyPairValidator());
         RuleFor(request => request).Must(request => request.Provider is not null || request.DisplayName is not null ||
             request.LoginName is not null || request.Password is not null || request.Totp is not null ||
-            request.IsStarred is not null)
+            request.IsStarred is not null || request.SshKey is not null)
             .OverridePropertyName("changes").WithMessage("请提交至少一项修改");
+    }
+}
+
+internal sealed class SshKeyPairValidator : AbstractValidator<SshKeyPair>
+{
+    public SshKeyPairValidator()
+    {
+        RuleFor(pair => pair.PublicKey).NotEmpty().MaximumLength(8192)
+            .WithMessage("SSH 公钥长度不能超过 8192 个字符");
+        RuleFor(pair => pair.PrivateKey).NotEmpty().MaximumLength(32768)
+            .WithMessage("SSH 私钥长度不能超过 32768 个字符");
     }
 }
 

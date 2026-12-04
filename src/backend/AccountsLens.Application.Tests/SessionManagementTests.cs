@@ -165,6 +165,8 @@ public class SessionManagementTests
         Assert.Equal(HttpStatusCode.OK, success.StatusCode);
         Assert.True(success.Headers.CacheControl?.NoStore);
         Assert.False(success.Headers.Contains("Set-Cookie"));
+        var bulkResult = await success.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, bulkResult.GetProperty("data").GetProperty("revokedCount").GetInt32());
         using var inFlight = await refreshing;
         Assert.Contains(inFlight.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Unauthorized });
 
@@ -181,6 +183,56 @@ public class SessionManagementTests
 
         using var repeated = await SendAsync(app, HttpMethod.Post, revokeOthersPath, current);
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        var repeatResult = await repeated.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, repeatResult.GetProperty("data").GetProperty("revokedCount").GetInt32());
+        Assert.Equal(1L, await database.ScalarAsync("""
+            SELECT count(*) FROM security_events WHERE event_type = 'OTHER_SESSIONS_REVOKED'
+            """));
+        Assert.Equal("2", await database.ScalarAsync("""
+            SELECT details::jsonb ->> 'revokedCount' FROM security_events WHERE event_type = 'OTHER_SESSIONS_REVOKED'
+            """));
+    }
+
+    [PostgresFact]
+    public async Task PasswordChangeInvalidatesOtherCookiesInRedisAndPreservesTheCallerAndOtherUsers()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var prefix = $"session-management:{Guid.NewGuid():N}:";
+        await using var app = new ApplicationProcess(database.ConnectionString, environmentOverrides:
+            new Dictionary<string, string> { ["Redis__KeyPrefix"] = prefix });
+        await app.WaitUntilListeningAsync();
+        await AddUserAsync(database, Guid.NewGuid(), OwnerEmail);
+        await AddUserAsync(database, Guid.NewGuid(), OtherEmail);
+        var current = await LoginAsync(app, OwnerEmail);
+        var secondary = await LoginAsync(app, OwnerEmail);
+        var tertiary = await LoginAsync(app, OwnerEmail);
+        var foreign = await LoginAsync(app, OtherEmail);
+        var currentId = Assert.Single(await ListAsync(app, current), entry => entry.IsCurrent).Id;
+
+        const string next = "A new test passphrase";
+        using var changed = await SendAsync(app, HttpMethod.Post, "/api/v1/auth/password", current,
+            new ChangePasswordRequest(AuthTestHost.Password, next, next));
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.False(changed.Headers.Contains("Set-Cookie"));
+        var result = await changed.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, result.GetProperty("data").GetProperty("revokedCount").GetInt32());
+
+        using var revoked = await SendAsync(app, HttpMethod.Get, "/api/v1/auth/me", secondary);
+        using var alsoRevoked = await SendAsync(app, HttpMethod.Get, "/api/v1/auth/me", tertiary);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, alsoRevoked.StatusCode);
+        Assert.Equal(currentId, Assert.Single(await ListAsync(app, current)).Id);
+        Assert.True(Assert.Single(await ListAsync(app, foreign)).IsCurrent);
+        using var redis = await ConnectionMultiplexer.ConnectAsync(
+            Environment.GetEnvironmentVariable("ACCOUNTS_LENS_TEST_REDIS") ?? "localhost:6379");
+        Assert.False(await redis.GetDatabase().KeyExistsAsync(prefix + "session:" + CookieValue(secondary)));
+        const string final = "Another test passphrase";
+        using var changedAgain = await SendAsync(app, HttpMethod.Post, "/api/v1/auth/password", current,
+            new ChangePasswordRequest(next, final, final));
+        Assert.Equal(HttpStatusCode.OK, changedAgain.StatusCode);
+        var secondResult = await changedAgain.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, secondResult.GetProperty("data").GetProperty("revokedCount").GetInt32());
+        Assert.Equal(currentId, Assert.Single(await ListAsync(app, current)).Id);
         Assert.Equal(1L, await database.ScalarAsync("""
             SELECT count(*) FROM security_events WHERE event_type = 'OTHER_SESSIONS_REVOKED'
             """));

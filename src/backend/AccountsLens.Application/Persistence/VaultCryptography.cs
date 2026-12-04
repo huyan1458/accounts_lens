@@ -4,6 +4,7 @@ using System.Text;
 using AccountsLens.Application.Api;
 using AccountsLens.Application.Options;
 using AccountsLens.Application.Persistence.Models;
+using AccountsLens.Contracts.Vault;
 using Microsoft.Extensions.Options;
 
 namespace AccountsLens.Application.Persistence;
@@ -43,6 +44,13 @@ internal sealed class VaultCryptography(IOptions<VaultOptions> options)
     }
 
     public static string CredentialContext(VaultCredentialVersion version, Guid ownerId) =>
+        CredentialContext(ownerId, version.AccountId, version.Kind, version.Id, version.Revision);
+
+    public static string SshPublicKeyContext(Guid ownerId, Guid accountId, Guid versionId, long revision) =>
+        CredentialContext(ownerId, accountId, CredentialKind.SshKeyPair, versionId, revision) + ":public";
+
+    private static string CredentialContext(Guid ownerId, Guid accountId, CredentialKind kind, Guid versionId,
+        long revision) =>
         string.Create(CultureInfo.InvariantCulture,
-            $"vault:credential:1:{ownerId:N}:{version.AccountId:N}:{version.Kind}:{version.Id:N}:{version.Revision}");
+            $"vault:credential:1:{ownerId:N}:{accountId:N}:{kind}:{versionId:N}:{revision}");
 }

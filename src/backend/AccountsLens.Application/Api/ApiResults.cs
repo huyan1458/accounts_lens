@@ -17,6 +17,9 @@ public static class ApiResults
         return new EnvelopeResult<T>(HttpStatusCode.OK, data);
     }
 
+    public static IResult Accepted<T>(T data) =>
+        new EnvelopeResult<T>(HttpStatusCode.Accepted, data);
+
     public static IResult Created<T>(T data)
     {
         return new EnvelopeResult<T>(HttpStatusCode.Created, data);

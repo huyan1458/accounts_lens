@@ -19,6 +19,12 @@ public class UserEntity
     /// </summary>
     public string PasswordHash { get; set; } = string.Empty;
 
+    public Guid? LoginTotpBindingId { get; set; }
+
+    public byte[]? LoginTotpCiphertext { get; set; }
+
+    public long? LoginTotpLastStep { get; set; }
+
     public UserRole Role { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }

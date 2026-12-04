@@ -2,10 +2,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using AccountsLens.Application.Endpoints;
+using AccountsLens.Application.Extensions;
 using AccountsLens.Application.Idempotency;
 using AccountsLens.Application.Persistence.Models;
 using AccountsLens.Application.Persistence.Repositories;
 using AccountsLens.Application.Tests.Support;
+using AccountsLens.Contracts.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,12 +22,12 @@ namespace AccountsLens.Application.Tests;
 /// </summary>
 public class IdempotencyTests
 {
-    private const string LoginPath = "/api/v1/auth/login";
+    private const string LoginPath = "/api/test/idempotent-operation";
 
     [Fact]
     public async Task SameKeySameRequestReplaysResponseWithoutReexecuting()
     {
-        await using var app = await AuthTestHost.CreateAsync();
+        await using var app = await CreateHostAsync();
         using var client = app.GetTestClient();
         var key = Guid.NewGuid().ToString("N");
 
@@ -51,7 +54,7 @@ public class IdempotencyTests
     [Fact]
     public async Task SameKeyDifferentBodyReturns409Reused()
     {
-        await using var app = await AuthTestHost.CreateAsync();
+        await using var app = await CreateHostAsync();
         using var client = app.GetTestClient();
         var key = Guid.NewGuid().ToString("N");
         using var first = await LoginAsync(client, key);
@@ -67,7 +70,7 @@ public class IdempotencyTests
     [Fact]
     public async Task QueryParametersAreNormalizedInFingerprint()
     {
-        await using var app = await AuthTestHost.CreateAsync();
+        await using var app = await CreateHostAsync();
         using var client = app.GetTestClient();
         var key = Guid.NewGuid().ToString("N");
 
@@ -89,7 +92,7 @@ public class IdempotencyTests
     [Fact]
     public async Task DifferentKeyExecutesAgainWithNewSession()
     {
-        await using var app = await AuthTestHost.CreateAsync();
+        await using var app = await CreateHostAsync();
         using var client = app.GetTestClient();
 
         using var first = await LoginAsync(client, Guid.NewGuid().ToString("N"));
@@ -104,7 +107,7 @@ public class IdempotencyTests
     [Fact]
     public async Task FailedRequestDoesNotConsumeKey()
     {
-        await using var app = await AuthTestHost.CreateAsync();
+        await using var app = await CreateHostAsync();
         using var client = app.GetTestClient();
         var key = Guid.NewGuid().ToString("N");
 
@@ -120,7 +123,7 @@ public class IdempotencyTests
     [Fact]
     public async Task RequestsWithoutKeyPassThrough()
     {
-        await using var app = await AuthTestHost.CreateAsync();
+        await using var app = await CreateHostAsync();
         using var client = app.GetTestClient();
 
         using var first = await LoginAsync(client, idempotencyKey: null);
@@ -135,7 +138,7 @@ public class IdempotencyTests
     [Fact]
     public async Task OverlongKeyReturns400()
     {
-        await using var app = await AuthTestHost.CreateAsync();
+        await using var app = await CreateHostAsync();
         using var client = app.GetTestClient();
 
         using var response = await LoginAsync(client, new string('k', 201));
@@ -148,7 +151,7 @@ public class IdempotencyTests
     [Fact]
     public async Task SafeMethodsIgnoreIdempotencyKey()
     {
-        await using var app = await AuthTestHost.CreateAsync();
+        await using var app = await CreateHostAsync();
         using var client = app.GetTestClient();
 
         var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me");
@@ -158,6 +161,10 @@ public class IdempotencyTests
         // GET 直接进入认证边界返回 401，幂等中间件不产生任何记录。
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    private static Task<WebApplication> CreateHostAsync() =>
+        AuthTestHost.CreateAsync(configureEndpoints: app =>
+            app.MapPost(LoginPath, AuthEndpoints.LoginAsync).WithRequestValidation<LoginRequest>());
 
     private static async Task<HttpResponseMessage> LoginAsync(HttpClient client,
         string? idempotencyKey, string email = AuthTestHost.Email,

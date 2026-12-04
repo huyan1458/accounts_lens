@@ -12,7 +12,8 @@ internal sealed class VaultRepository(AccountsLensDbContext database)
 {
     private static readonly Expression<Func<VaultAccount, VaultAccountSummary>> Summary = account =>
         new VaultAccountSummary(account.Id, account.Provider, account.DisplayName, account.MaskedLoginName,
-            account.HasPassword, account.HasTotp, account.IsStarred, account.Revision, account.CreatedAt, account.UpdatedAt);
+            account.HasPassword, account.HasTotp, account.IsStarred, account.Revision, account.CreatedAt,
+            account.UpdatedAt, account.Kind, account.SshFingerprint);
 
     private DbSet<VaultAccount> Accounts => database.Set<VaultAccount>();
     private DbSet<VaultCredentialVersion> Versions => database.Set<VaultCredentialVersion>();
@@ -75,6 +76,16 @@ internal sealed class VaultRepository(AccountsLensDbContext database)
         CancellationToken cancellationToken) =>
         FindCredentialAsync(ownerId, accountId, Versions.Where(item => item.Id == versionId), cancellationToken);
 
+    public Task<SshPublicKeyLookup?> FindSshPublicKeyAsync(Guid ownerId, Guid accountId, Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        var query = from account in OwnedAccount(ownerId, accountId)
+                    join version in Versions on account.Id equals version.AccountId
+                    where version.Id == versionId && version.Kind == CredentialKind.SshKeyPair
+                    select new SshPublicKeyLookup(version.Revision, version.SshPublicKeyPayload!);
+        return query.SingleOrDefaultAsync(cancellationToken);
+    }
+
     public Task<CredentialLookup?> FindLatestTotpAsync(Guid ownerId, Guid accountId,
         CancellationToken cancellationToken)
     {
@@ -133,6 +144,8 @@ internal sealed class VaultRepository(AccountsLensDbContext database)
     }
 
     public sealed record CredentialLookup(VaultCredentialVersion? Version);
+
+    public sealed record SshPublicKeyLookup(long Revision, byte[] Payload);
 
     public sealed record PurgeTarget(long Revision, Guid? VersionId, bool HasNewer);
 }

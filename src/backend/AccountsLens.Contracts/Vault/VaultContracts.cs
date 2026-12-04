@@ -1,10 +1,17 @@
 namespace AccountsLens.Contracts.Vault;
 
+public enum VaultAccountKind
+{
+    Website,
+    SshKey
+}
+
 public enum CredentialKind
 {
     LoginName,
     Password,
-    Totp
+    Totp,
+    SshKeyPair
 }
 
 public enum CredentialChange
@@ -27,8 +34,14 @@ public sealed record TotpCredential(string Secret, TotpAlgorithm Algorithm = Tot
     public override string ToString() => nameof(TotpCredential);
 }
 
-public sealed record CreateVaultAccount(string Provider, string DisplayName, string LoginName,
-    string? Password = null, TotpCredential? Totp = null)
+public sealed record SshKeyPair(string PublicKey, string PrivateKey)
+{
+    public override string ToString() => nameof(SshKeyPair);
+}
+
+public sealed record CreateVaultAccount(string? Provider, string DisplayName, string? LoginName,
+    string? Password = null, TotpCredential? Totp = null, VaultAccountKind Kind = VaultAccountKind.Website,
+    SshKeyPair? SshKey = null)
 {
     public override string ToString() => nameof(CreateVaultAccount);
 }
@@ -42,7 +55,7 @@ public sealed record TotpUpdate(TotpCredential? Value);
 
 public sealed record UpdateVaultAccount(long ExpectedRevision, string? Provider = null,
     string? DisplayName = null, string? LoginName = null, PasswordUpdate? Password = null, TotpUpdate? Totp = null,
-    bool? IsStarred = null)
+    bool? IsStarred = null, SshKeyPair? SshKey = null)
 {
     public override string ToString() => nameof(UpdateVaultAccount);
 }
@@ -56,8 +69,9 @@ public sealed record VaultUnlockResult(DateTimeOffset ExpiresAt);
 
 public sealed record VaultAccountReceipt(Guid Id, long Revision);
 
-public sealed record VaultAccountSummary(Guid Id, string Provider, string DisplayName, string MaskedLoginName,
-    bool HasPassword, bool HasTotp, bool IsStarred, long Revision, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+public sealed record VaultAccountSummary(Guid Id, string? Provider, string DisplayName, string? MaskedLoginName,
+    bool HasPassword, bool HasTotp, bool IsStarred, long Revision, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+    VaultAccountKind Kind, string? SshFingerprint);
 
 public sealed record VaultHistoryEntry(Guid Id, CredentialKind Kind, CredentialChange Change, long Revision,
     DateTimeOffset ChangedAt, Guid ChangedByUserId, bool IsCurrent);

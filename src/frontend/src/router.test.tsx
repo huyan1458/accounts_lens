@@ -54,6 +54,7 @@ it('offers recovery without displaying the render exception', () => {
 
 it('switches the profile dialog tabs while preserving the account route and search', async () => {
   mockLayout()
+  vi.stubGlobal('PublicKeyCredential', undefined)
   const fetch = vi.fn(async (path: string) => {
     if (path === '/api/v1/auth/me') return ok(user)
     if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: false })
@@ -90,6 +91,12 @@ it('switches the profile dialog tabs while preserving the account route and sear
   fireEvent.click(trigger)
   const tabs = await screen.findByRole('tablist')
   const dialog = within(tabs.closest('[role="dialog"]')!)
+  expect(tabs.getAttribute('aria-orientation')).toBe('vertical')
+  expect(
+    within(tabs)
+      .getAllByRole('tab')
+      .map((tab) => tab.textContent),
+  ).toEqual(['个人资料', '登录会话', '密码管理'])
   dialog.getByText('个人主页')
   expect(dialog.getByRole('tab', { name: '个人资料' }).getAttribute('aria-selected')).toBe('true')
   await dialog.findByText(user.email)
@@ -110,6 +117,9 @@ it('switches the profile dialog tabs while preserving the account route and sear
     }),
   )
 
+  fireEvent.click(dialog.getByRole('tab', { name: '密码管理' }))
+  dialog.getByText('当前浏览器不支持通行密钥')
+  expect(dialog.queryByRole('button', { name: '添加通行密钥' })).toBeNull()
   expect(router.state.location).toBe(location)
   fireEvent.click(dialog.getByRole('button', { name: /关闭|close/i }))
   await waitFor(() => expect(screen.queryByRole('tablist')).toBeNull())
@@ -118,6 +128,114 @@ it('switches the profile dialog tabs while preserving the account route and sear
     '原来的搜索词',
   )
   expect(router.state.location).toBe(location)
+})
+
+it('changes the login password after validating the confirmation and clears the form on exit', async () => {
+  mockLayout()
+  vi.stubGlobal('PublicKeyCredential', undefined)
+  const currentSession = {
+    id: 'current',
+    isCurrent: true,
+    device: '本机',
+    createdAt: profile.createdAt,
+    expiresAt: profile.createdAt,
+  }
+  let sessions = [
+    currentSession,
+    { ...currentSession, id: 'other', isCurrent: false, device: '其他设备' },
+    { ...currentSession, id: 'third', isCurrent: false, device: '另一台设备' },
+  ]
+  const changePassword = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      Response.json(
+        { succeed: false, code: 'INVALID_CREDENTIALS', message: '当前密码错误' },
+        { status: 403 },
+      ),
+    )
+    .mockImplementationOnce(() => {
+      sessions = [currentSession]
+      return ok({ revokedCount: 2 })
+    })
+    .mockImplementationOnce(() =>
+      Response.json(
+        { succeed: false, code: 'SESSION_REVOCATION_INCOMPLETE', message: '登录密码已修改' },
+        { status: 503 },
+      ),
+    )
+    .mockImplementationOnce(() => ok({ revokedCount: 0 }))
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/api/v1/auth/me') return ok(user)
+    if (path === '/api/v1/auth/profile') return ok({ ...profile, recentLogins: [] })
+    if (path === '/api/v1/auth/sessions') return ok(sessions)
+    if (path === '/api/v1/auth/password') return changePassword(init)
+    if (path.startsWith('/api/v1/accounts?')) return ok({ items: [], hasNextPage: false })
+    throw Error('Unexpected request')
+  })
+  const router = createMemoryRouter(routes, { initialEntries: ['/accounts/starred'] })
+  render(<RouterProvider router={router} />)
+  fireEvent.click(await screen.findByRole('button', { name: /个人主页/ }))
+  const tabs = await screen.findByRole('tablist')
+  const dialog = within(tabs.closest('[role="dialog"]')!)
+  const passwordTab = dialog.getByRole('tab', { name: '密码管理' })
+  const sessionsTab = dialog.getByRole('tab', { name: '登录会话' })
+  const openForm = () => fireEvent.click(dialog.getByRole('button', { name: '修改登录密码' }))
+  const fill = (label: string, value: string) =>
+    fireEvent.change(dialog.getByLabelText(label, { exact: true }), { target: { value } })
+  const submit = () => fireEvent.click(dialog.getByRole('button', { name: '确认修改' }))
+
+  fireEvent.click(sessionsTab)
+  await dialog.findByText('其他设备', { exact: true })
+  fireEvent.click(passwordTab)
+  openForm()
+  dialog.getByText('修改后只保留当前会话，其他设备需要重新登录。')
+  fill('当前密码', 'incorrect-password')
+  fill('新密码', 'new-test-passphrase')
+  fill('确认新密码', 'mismatched-passphrase')
+  submit()
+  await dialog.findByText('两次输入的新密码不一致')
+  expect(changePassword).not.toHaveBeenCalled()
+
+  fill('确认新密码', 'new-test-passphrase')
+  submit()
+  await dialog.findByText('当前密码错误')
+  fill('当前密码', 'current-test-password')
+  submit()
+  await dialog.findByText('本次自动退出 2 个其他会话。')
+  expect(changePassword).toHaveBeenCalledTimes(2)
+  expect(JSON.parse(String(changePassword.mock.calls[1][0].body))).toEqual({
+    currentPassword: 'current-test-password',
+    newPassword: 'new-test-passphrase',
+    confirmNewPassword: 'new-test-passphrase',
+  })
+
+  fireEvent.click(sessionsTab)
+  await dialog.findByText('本机')
+  await waitFor(() => expect(dialog.queryByText('其他设备', { exact: true })).toBeNull())
+  fireEvent.click(passwordTab)
+  openForm()
+  const current = () => dialog.getByLabelText<HTMLInputElement>('当前密码', { exact: true })
+  expect(current().value).toBe('')
+  fill('当前密码', 'unfinished-password')
+  fireEvent.click(dialog.getByRole('tab', { name: '个人资料' }))
+  fireEvent.click(passwordTab)
+  openForm()
+  expect(current().value).toBe('')
+  fill('当前密码', 'new-test-passphrase')
+  fill('新密码', 'another-test-passphrase')
+  fill('确认新密码', 'another-test-passphrase')
+  submit()
+  await dialog.findByText('请到「登录会话」重试「退出所有其他会话」。')
+  expect(dialog.queryByText(/本次自动退出/)).toBeNull()
+  expect(dialog.queryByLabelText('当前密码', { exact: true })).toBeNull()
+
+  openForm()
+  fill('当前密码', 'another-test-passphrase')
+  fill('新密码', 'final-test-passphrase')
+  fill('确认新密码', 'final-test-passphrase')
+  submit()
+  await dialog.findByText('本次自动退出 0 个其他会话。')
+  expect(router.state.location.pathname).toBe('/accounts/starred')
 })
 
 it('retries a failed profile load from the drawer and shows the empty history state', async () => {
@@ -215,64 +333,73 @@ it('marks the current session and revokes another session only after confirmatio
   history.getByText('通行密钥')
 })
 
-it('confirms one bulk request and keeps the current session in the list', async () => {
-  mockLayout()
-  const current = {
-    id: '00000000-0000-4000-8000-000000000001',
-    createdAt: '2026-12-04T10:00:00Z',
-    expiresAt: '2026-12-04T22:00:00Z',
-    isCurrent: true,
-    device: 'Windows 电脑',
-  }
-  let active = [
-    current,
-    { ...current, id: '00000000-0000-4000-8000-000000000002', isCurrent: false, device: 'iPhone' },
-    { ...current, id: '00000000-0000-4000-8000-000000000003', isCurrent: false, device: 'Mac' },
-  ]
-  const revoke = vi.fn()
-  vi.stubGlobal('fetch', async (path: string, request: RequestInit) => {
-    if (path === '/api/v1/auth/me') return ok(user)
-    if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: false })
-    if (path.startsWith('/api/v1/accounts?')) return ok({ items: [], hasNextPage: false })
-    if (path === '/api/v1/auth/profile') return ok({ ...profile, recentLogins: [] })
-    if (path === '/api/v1/auth/sessions') return ok(active)
-    if (path === '/api/v1/auth/sessions/revoke-others') {
-      revoke(path, request.method, request.body)
-      active = [current]
-      return ok(null)
+it.each([2, 0])(
+  'confirms one bulk request and displays the reported count of %i',
+  async (count) => {
+    mockLayout()
+    const current = {
+      id: '00000000-0000-4000-8000-000000000001',
+      createdAt: '2026-12-04T10:00:00Z',
+      expiresAt: '2026-12-04T22:00:00Z',
+      isCurrent: true,
+      device: 'Windows 电脑',
     }
-    throw Error('Unexpected request: ' + path)
-  })
-  render(
-    <ConfigProvider theme={{ token: { motion: false } }}>
-      <RouterProvider router={createMemoryRouter(routes)} />
-    </ConfigProvider>,
-  )
+    let active = [
+      current,
+      {
+        ...current,
+        id: '00000000-0000-4000-8000-000000000002',
+        isCurrent: false,
+        device: 'iPhone',
+      },
+      { ...current, id: '00000000-0000-4000-8000-000000000003', isCurrent: false, device: 'Mac' },
+    ]
+    const revoke = vi.fn()
+    vi.stubGlobal('fetch', async (path: string, request: RequestInit) => {
+      if (path === '/api/v1/auth/me') return ok(user)
+      if (path === '/api/v1/auth/passkeys/status') return ok({ enabled: false })
+      if (path.startsWith('/api/v1/accounts?')) return ok({ items: [], hasNextPage: false })
+      if (path === '/api/v1/auth/profile') return ok({ ...profile, recentLogins: [] })
+      if (path === '/api/v1/auth/sessions') return ok(active)
+      if (path === '/api/v1/auth/sessions/revoke-others') {
+        revoke(path, request.method, request.body)
+        active = [current]
+        return ok({ revokedCount: count })
+      }
+      throw Error('Unexpected request: ' + path)
+    })
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }}>
+        <RouterProvider router={createMemoryRouter(routes)} />
+      </ConfigProvider>,
+    )
 
-  fireEvent.click(await screen.findByRole('button', { name: /个人主页/ }))
-  fireEvent.click(await screen.findByRole('tab', { name: '登录会话' }))
-  const sessions = within(await screen.findByRole('list', { name: '有效会话列表' }))
-  const bulkButton = screen.getByRole('button', { name: '退出所有其他会话' }) as HTMLButtonElement
-  expect(sessions.getAllByRole('listitem')).toHaveLength(3)
-  expect(bulkButton.disabled).toBe(false)
+    fireEvent.click(await screen.findByRole('button', { name: /个人主页/ }))
+    fireEvent.click(await screen.findByRole('tab', { name: '登录会话' }))
+    const sessions = within(await screen.findByRole('list', { name: '有效会话列表' }))
+    const bulkButton = screen.getByRole('button', { name: '退出所有其他会话' }) as HTMLButtonElement
+    expect(sessions.getAllByRole('listitem')).toHaveLength(3)
+    expect(bulkButton.disabled).toBe(false)
 
-  fireEvent.click(bulkButton)
-  await screen.findByText('退出所有其他会话？')
-  fireEvent.click(await screen.findByRole('button', { name: '取消' }))
-  expect(revoke).not.toHaveBeenCalled()
-  fireEvent.click(bulkButton)
-  fireEvent.click(await screen.findByRole('button', { name: '确认退出' }))
+    fireEvent.click(bulkButton)
+    await screen.findByText('退出所有其他会话？')
+    fireEvent.click(await screen.findByRole('button', { name: '取消' }))
+    expect(revoke).not.toHaveBeenCalled()
+    fireEvent.click(bulkButton)
+    fireEvent.click(await screen.findByRole('button', { name: '确认退出' }))
 
-  await waitFor(() => expect(sessions.getAllByRole('listitem')).toHaveLength(1))
-  expect(revoke).toHaveBeenCalledExactlyOnceWith(
-    '/api/v1/auth/sessions/revoke-others',
-    'POST',
-    undefined,
-  )
-  sessions.getByText('Windows 电脑')
-  sessions.getByText('当前会话')
-  expect(bulkButton.disabled).toBe(true)
-})
+    await screen.findByText(`本次退出 ${count} 个其他会话。`)
+    await waitFor(() => expect(sessions.getAllByRole('listitem')).toHaveLength(1))
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(
+      '/api/v1/auth/sessions/revoke-others',
+      'POST',
+      undefined,
+    )
+    sessions.getByText('Windows 电脑')
+    sessions.getByText('当前会话')
+    expect(bulkButton.disabled).toBe(true)
+  },
+)
 
 it('returns to login if the session expires while loading the profile', async () => {
   mockLayout()

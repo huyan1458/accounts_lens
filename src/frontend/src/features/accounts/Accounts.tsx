@@ -1,6 +1,4 @@
-import { PasskeySettings } from '@/features/auth/PasskeySettings'
 import { ProfileDialog } from '@/features/auth/ProfileDialog'
-import { usePasskeysEnabled } from '@/lib/api/passkeys'
 import { useRef, useState } from 'react'
 import {
   Alert,
@@ -40,8 +38,15 @@ import { useStars } from '@/features/accounts/useStars'
 import { AccountDetail } from '@/features/accounts/AccountDetail'
 import { CredentialDialog } from '@/features/accounts/CredentialDialog'
 import { accountPaths } from '@/features/accounts/paths'
+import { VaultAccountKind } from '@/generated/enums.generated'
 
-function Logo({ platform }: { platform: string }) {
+function Logo({ platform }: { platform?: string }) {
+  if (platform === undefined)
+    return (
+      <span className="logo fallback" aria-hidden>
+        <Icon name="lock-keyhole" />
+      </span>
+    )
   const logo = logos.get(platform)
   return logo ? (
     <span className={'logo ' + platformName(platform)}>
@@ -110,12 +115,11 @@ export type AccountsSession = {
 }
 
 export function Accounts() {
-  const passkeys = usePasskeysEnabled()
-  const [settings, setSettings] = useState(false)
   const [profileDialog, setProfileDialog] = useState<'waitingForDrawer' | 'open' | null>(null)
   const { user, exit, leaving } = useOutletContext<AccountsSession>()
   const { provider } = useParams<'provider'>()
   const isStarred = useMatch({ path: accountPaths.starred, caseSensitive: true }) !== null
+  const isSsh = useMatch({ path: accountPaths.ssh, caseSensitive: true }) !== null
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -137,8 +141,10 @@ export function Accounts() {
   }
   const counts = new Map<string, number>(presets.map((p) => [p, 0]))
   let starred = 0
+  let ssh = 0
   for (const row of rows) {
-    counts.set(row.provider, (counts.get(row.provider) ?? 0) + 1)
+    if (row.provider) counts.set(row.provider, (counts.get(row.provider) ?? 0) + 1)
+    if (row.kind === VaultAccountKind.SshKey) ssh++
     if (row.isStarred) starred++
   }
   const providers = [...counts.keys()]
@@ -161,12 +167,24 @@ export function Accounts() {
     setCodeAccount(null)
     resetFilters()
   }
-  const titleLabel = provider ? platformName(provider) : isStarred ? '星标账号' : '全部账号'
+  const titleLabel = isSsh
+    ? 'SSH 密钥'
+    : provider
+      ? platformName(provider)
+      : isStarred
+        ? '星标账号'
+        : '全部账号'
   const term = query.trim().toLowerCase()
   const visible = rows.filter(
     (a) =>
-      (isStarred ? a.isStarred : !provider || a.provider === provider) &&
-      [a.displayName, a.provider, a.maskedLoginName].some((v) => v.toLowerCase().includes(term)),
+      (isSsh
+        ? a.kind === VaultAccountKind.SshKey
+        : isStarred
+          ? a.isStarred
+          : !provider || a.provider === provider) &&
+      [a.displayName, a.provider, a.maskedLoginName, a.sshFingerprint].some((v) =>
+        v?.toLowerCase().includes(term),
+      ),
   )
   if (sort === 'name') visible.sort((a, b) => a.displayName.localeCompare(b.displayName, 'zh-CN'))
   const pageSize = 18
@@ -213,10 +231,11 @@ export function Accounts() {
           accountPaths.all,
           '全部账号',
           rows.length,
-          !provider && !isStarred,
+          !provider && !isStarred && !isSsh,
           <Icon name="grid-2x2" />,
         )}
         {nav(accountPaths.starred, '星标账号', starred, isStarred, <Icon name="star" />)}
+        {nav(accountPaths.ssh, 'SSH 密钥', ssh, isSsh, <Icon name="lock-keyhole" />)}
         <Divider>账号类型</Divider>
         {providers.map((p) =>
           nav(
@@ -246,19 +265,6 @@ export function Accounts() {
             <small>个人主页</small>
           </span>
         </button>
-        {passkeys && (
-          <Tooltip title="通行密钥">
-            <Button
-              type="text"
-              aria-label="通行密钥"
-              icon={<Icon name="lock-keyhole" />}
-              onClick={() => {
-                setMenu(false)
-                setSettings(true)
-              }}
-            />
-          </Tooltip>
-        )}
         <Tooltip title="退出登录">
           <Button
             type="text"
@@ -290,7 +296,7 @@ export function Accounts() {
       <Logo platform={a.provider} />
       <span>
         <strong>{a.displayName}</strong>
-        <small>{platformName(a.provider)}</small>
+        <small>{a.provider ? platformName(a.provider) : 'SSH 密钥'}</small>
       </span>
     </button>
   )
@@ -300,7 +306,11 @@ export function Accounts() {
       ...(a.hasTotp
         ? [{ key: 'code', label: '查看验证码', onClick: () => setCodeAccount(a.id) }]
         : []),
-      { key: 'edit', label: '编辑账号', onClick: () => setEditing(a) },
+      {
+        key: 'edit',
+        label: a.kind === VaultAccountKind.SshKey ? '编辑 SSH 密钥' : '编辑账号',
+        onClick: () => setEditing(a),
+      },
       { key: 'history', label: '历史版本', onClick: () => openDetail(a.id, true) },
     ]
     if (includeStar) {
@@ -316,7 +326,6 @@ export function Accounts() {
   }
   return (
     <div className="shell">
-      {settings && <PasskeySettings close={() => setSettings(false)} />}
       <aside>{side}</aside>
       <Drawer
         placement="left"
@@ -348,17 +357,18 @@ export function Accounts() {
             {titleLabel}
             <Cursor />
           </h1>
-          <Button type="primary" icon={<Icon name="plus" />} onClick={() => setAdding(true)}>
-            <Prompt />
-            添加账号
-          </Button>
+          <Button
+            type="primary"
+            icon={<Icon name="plus" />}
+            onClick={() => setAdding(true)}
+          ></Button>
         </header>
         <div className="tools">
           <Input
             aria-label="搜索账号"
             allowClear
             prefix={<Icon name="search" />}
-            placeholder="搜索账号名称、平台或脱敏登录名"
+            placeholder="搜索名称、平台、脱敏登录名或 SSH 指纹"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
@@ -436,11 +446,13 @@ export function Accounts() {
                   {star(a)}
                 </div>
                 <p>
-                  <Icon name="user" />
-                  {a.maskedLoginName}
+                  <Icon name={a.sshFingerprint ? 'lock-keyhole' : 'user'} />
+                  <span className="truncate" title={a.sshFingerprint}>
+                    {a.sshFingerprint ?? a.maskedLoginName}
+                  </span>
                 </p>
                 <div>
-                  <Status on={a.hasTotp} />
+                  {a.kind === VaultAccountKind.SshKey ? <span /> : <Status on={a.hasTotp} />}
                   {more(a)}
                 </div>
               </article>
@@ -454,8 +466,15 @@ export function Accounts() {
             scroll={{ x: 760 }}
             columns={[
               { title: '账号', render: (_, a) => title(a) },
-              { title: '登录名', dataIndex: 'maskedLoginName' },
-              { title: '双重验证', render: (_, a) => <Status on={a.hasTotp} /> },
+              {
+                title: '登录名 / SSH 指纹',
+                render: (_, a) => a.sshFingerprint ?? a.maskedLoginName,
+              },
+              {
+                title: '双重验证',
+                render: (_, a) =>
+                  a.kind === VaultAccountKind.SshKey ? '—' : <Status on={a.hasTotp} />,
+              },
               {
                 title: '更新日期',
                 render: (_, a) => new Date(a.updatedAt).toLocaleDateString('sv-SE'),
@@ -513,11 +532,13 @@ export function Accounts() {
       {adding && (
         <AccountForm
           providers={providers}
+          initialKind={isSsh ? VaultAccountKind.SshKey : undefined}
           initial={provider && counts.has(provider) ? provider : undefined}
           close={() => setAdding(false)}
           saved={() => {
             setAdding(false)
-            showAll()
+            if (isSsh) resetFilters()
+            else showAll()
             setSort('recent')
             void message.success('账号已添加')
             void client.invalidateQueries({ queryKey: listKey })
