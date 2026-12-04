@@ -13,6 +13,7 @@ import {
 } from 'antd'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { QueryError } from '@/components/QueryError'
+import { Divider } from '@/components/Terminal'
 import { getAccount, history, type Account, type Version } from '@/lib/api/accounts'
 import { platformName } from '@/features/accounts/platforms'
 import { VersionDialog, type VersionAction } from '@/features/accounts/VersionDialog'
@@ -58,7 +59,7 @@ export function AccountDetail({
     return (
       <div className="version" key={v.id}>
         <div>
-          <strong>{label}</strong> {v.isCurrent && <Tag color="purple">当前</Tag>}
+          <strong>{label}</strong> {v.isCurrent && <Tag>当前</Tag>}
           <small>
             {changeLabel[v.change]} · {new Date(v.changedAt).toLocaleString('zh-CN')}
           </small>
@@ -111,6 +112,7 @@ export function AccountDetail({
           </Button>
         </>
       )}
+      <Divider>凭据版本</Divider>
       <Tabs
         activeKey={current ? 'current' : 'history'}
         onChange={(key) => {

@@ -15,8 +15,18 @@ import {
   Tooltip,
 } from 'antd'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  generatePath,
+  Link,
+  useLocation,
+  useMatch,
+  useNavigate,
+  useOutletContext,
+  useParams,
+} from 'react-router'
 import { iconUrl } from '@/components/icon-url'
 import { Brand, Icon } from '@/components/Brand'
+import { Cursor, Divider, Prompt } from '@/components/Terminal'
 import { QueryError } from '@/components/QueryError'
 import type { User } from '@/lib/api/auth'
 import { listAccounts, type Account } from '@/lib/api/accounts'
@@ -24,11 +34,14 @@ import { logos, platformName, presets } from '@/features/accounts/platforms'
 import { AccountForm } from '@/features/accounts/AccountForm'
 import { useStars } from '@/features/accounts/useStars'
 import { AccountDetail } from '@/features/accounts/AccountDetail'
+import { accountPaths } from '@/features/accounts/paths'
 
 function Logo({ platform }: { platform: string }) {
   const logo = logos.get(platform)
   return logo ? (
-    <img className={'logo ' + platformName(platform)} src={iconUrl(logo)} alt="" />
+    <span className={'logo ' + platformName(platform)}>
+      <img src={iconUrl(logo)} alt="" />
+    </span>
   ) : (
     <span className="logo fallback" aria-hidden>
       {platform[0]?.toUpperCase()}
@@ -44,15 +57,18 @@ function Status({ on }: { on: boolean }) {
   )
 }
 
-export function Accounts({
-  user,
-  exit,
-  leaving,
-}: {
+export type AccountsSession = {
   user: User
   exit: () => void
   leaving: boolean
-}) {
+}
+
+export function Accounts() {
+  const { user, exit, leaving } = useOutletContext<AccountsSession>()
+  const { provider } = useParams<'provider'>()
+  const isStarred = useMatch({ path: accountPaths.starred, caseSensitive: true }) !== null
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
   const client = useQueryClient()
   const { message } = App.useApp()
   const listKey = ['accounts', user.id]
@@ -77,45 +93,89 @@ export function Accounts({
     if (row.isStarred) starred++
   }
   const providers = [...counts.keys()]
+  const [filterPath, setFilterPath] = useState(pathname)
   const [page, setPage] = useState(1)
-  const [scope, setScope] = useState('全部账号')
   const [query, setQuery] = useState('')
   const [view, setView] = useState('卡片')
   const [sort, setSort] = useState('recent')
   const [menu, setMenu] = useState(false)
   const [detail, setDetail] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  function resetFilters() {
+    setPage(1)
+    setQuery('')
+    setMenu(false)
+  }
+  if (pathname !== filterPath) {
+    setFilterPath(pathname)
+    resetFilters()
+  }
+  const titleLabel = provider ? platformName(provider) : isStarred ? '星标账号' : '全部账号'
   const term = query.trim().toLowerCase()
   const visible = rows.filter(
     (a) =>
-      (scope === '全部账号' || (scope === '星标账号' ? a.isStarred : a.provider === scope)) &&
+      (isStarred ? a.isStarred : !provider || a.provider === provider) &&
       [a.displayName, a.provider, a.maskedLoginName].some((v) => v.toLowerCase().includes(term)),
   )
   if (sort === 'name') visible.sort((a, b) => a.displayName.localeCompare(b.displayName, 'zh-CN'))
   const pageSize = 18
   const current = Math.max(1, Math.min(page, Math.ceil(visible.length / pageSize)))
   const shown = visible.slice((current - 1) * pageSize, current * pageSize)
-  const choose = (s: string) => {
-    setPage(1)
-    setScope(s)
-    setQuery('')
-    setMenu(false)
+  function showAll() {
+    if (pathname === accountPaths.all) resetFilters()
+    else void navigate(accountPaths.all)
   }
-  const nav = (s: string, icon: React.ReactNode) => (
-    <button key={s} aria-pressed={scope === s} onClick={() => choose(s)}>
+  const nav = (
+    to: string,
+    label: string,
+    count: number,
+    active: boolean,
+    icon: React.ReactNode,
+  ) => (
+    <Link
+      key={to}
+      to={to}
+      aria-current={active ? 'page' : undefined}
+      onClick={(event) => {
+        if (
+          active &&
+          event.button === 0 &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.shiftKey &&
+          !event.altKey
+        ) {
+          resetFilters()
+        }
+      }}
+    >
       {icon}
-      <span className="truncate">{platformName(s)}</span>
-      <small>{counts.get(s) ?? (s === '全部账号' ? rows.length : starred)}</small>
-    </button>
+      <span className="truncate">{label}</span>
+      <small>{count}</small>
+    </Link>
   )
   const side = (
     <>
       <Brand />
-      <nav>
-        {nav('全部账号', <Icon name="grid-2x2" />)}
-        {nav('星标账号', <Icon name="star" />)}
-        <h3>账号类型</h3>
-        {providers.map((p) => nav(p, <Logo platform={p} />))}
+      <nav aria-label="账号分类">
+        {nav(
+          accountPaths.all,
+          '全部账号',
+          rows.length,
+          !provider && !isStarred,
+          <Icon name="grid-2x2" />,
+        )}
+        {nav(accountPaths.starred, '星标账号', starred, isStarred, <Icon name="star" />)}
+        <Divider>账号类型</Divider>
+        {providers.map((p) =>
+          nav(
+            generatePath(accountPaths.platform, { provider: p }),
+            platformName(p),
+            counts.get(p) ?? 0,
+            provider === p,
+            <Logo platform={p} />,
+          ),
+        )}
       </nav>
       <footer>
         <b>{user.displayName.slice(0, 1).toUpperCase()}</b>
@@ -193,9 +253,13 @@ export function Accounts({
             icon={<Icon name="menu" />}
             onClick={() => setMenu(true)}
           />
-          <h1 className="truncate">{platformName(scope)}</h1>
-          <span className="count">{visible.length}</span>
+          <h1 className="truncate">
+            <Prompt />
+            {titleLabel}
+            <Cursor />
+          </h1>
           <Button type="primary" icon={<Icon name="plus" />} onClick={() => setAdding(true)}>
+            <Prompt />
             添加账号
           </Button>
         </header>
@@ -260,6 +324,9 @@ export function Accounts({
             onRetry={() => void list.refetch()}
           />
         )}
+        {!list.isPending && !!list.data && !!visible.length && (
+          <Divider>{visible.length + ' 个账号'}</Divider>
+        )}
         {list.isPending ? (
           <Skeleton active />
         ) : !list.data ? null : !rows.length ? (
@@ -268,7 +335,7 @@ export function Accounts({
           </Empty>
         ) : !visible.length ? (
           <Empty description="没有匹配的账号">
-            <Button onClick={() => choose('全部账号')}>查看全部账号</Button>
+            <Button onClick={showAll}>查看全部账号</Button>
           </Empty>
         ) : view === '卡片' ? (
           <section className="cards">
@@ -352,11 +419,11 @@ export function Accounts({
       {adding && (
         <AccountForm
           providers={providers}
-          initial={counts.has(scope) ? scope : undefined}
+          initial={provider && counts.has(provider) ? provider : undefined}
           close={() => setAdding(false)}
           saved={() => {
             setAdding(false)
-            choose('全部账号')
+            showAll()
             setSort('recent')
             void message.success('账号已添加')
             void client.invalidateQueries({ queryKey: listKey })

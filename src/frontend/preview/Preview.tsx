@@ -18,7 +18,9 @@ import zhCN from 'antd/locale/zh_CN'
 import '@/App.css'
 
 import { Brand, Icon as I } from '@/components/Brand'
+import { Cursor, Divider, Prompt, TerminalArt } from '@/components/Terminal'
 import { iconUrl } from '@/components/icon-url'
+import { terminalTheme } from '@/theme'
 const platforms = {
   Google: 'google-color',
   GitHub: 'github',
@@ -62,19 +64,16 @@ function Login({ enter }: { enter: () => void }) {
     <main className="login">
       <Brand />
       <section className="art">
-        <div className="stack" aria-hidden>
-          <i />
-          <i />
-          <i>
-            <I name="lock-keyhole" />
-          </i>
-        </div>
+        <TerminalArt />
         <h2>所有账号，一处管理</h2>
         <p>集中整理不同平台的账号、密码与双重验证。</p>
       </section>
       <section className="form">
         <div>
-          <h1>欢迎回来</h1>
+          <h1>
+            <Prompt />
+            欢迎回来
+          </h1>
           <p>登录你的 Accounts Lens</p>
           <Form layout="vertical" onFinish={enter} size="large">
             <Form.Item label="用户名" htmlFor="demo-user">
@@ -90,6 +89,7 @@ function Login({ enter }: { enter: () => void }) {
               />
             </Form.Item>
             <Button block type="primary" htmlType="submit">
+              <Prompt />
               登录
             </Button>
           </Form>
@@ -100,7 +100,11 @@ function Login({ enter }: { enter: () => void }) {
   )
 }
 function Logo({ platform }: { platform: Platform }) {
-  return <img className={'logo ' + platform} src={iconUrl(platforms[platform])} alt="" />
+  return (
+    <span className={'logo ' + platform}>
+      <img src={iconUrl(platforms[platform])} alt="" />
+    </span>
+  )
 }
 function Status({ on }: { on: boolean }) {
   return (
@@ -145,7 +149,7 @@ function Accounts({ exit }: { exit: () => void }) {
       <nav>
         {nav('全部账号', <I name="grid-2x2" />)}
         {nav('星标账号', <I name="star" />)}
-        <h3>账号类型</h3>
+        <Divider>账号类型</Divider>
         {providers.map((p) => nav(p, <Logo platform={p} />))}
       </nav>
       <footer>
@@ -203,9 +207,13 @@ function Accounts({ exit }: { exit: () => void }) {
             icon={<I name="menu" />}
             onClick={() => setMenu(true)}
           />
-          <h1>{scope}</h1>
-          <span className="count">{visible.length}</span>
+          <h1 className="truncate">
+            <Prompt />
+            {scope}
+            <Cursor />
+          </h1>
           <Button type="primary" icon={<I name="plus" />} onClick={() => setAdding(true)}>
+            <Prompt />
             添加账号
           </Button>
         </header>
@@ -243,6 +251,7 @@ function Accounts({ exit }: { exit: () => void }) {
             }))}
           />
         </div>
+        {!!visible.length && <Divider>{visible.length + ' 个账号'}</Divider>}
         {!visible.length ? (
           <Empty description="没有匹配的账号">
             <Button onClick={() => choose('全部账号')}>查看全部账号</Button>
@@ -352,24 +361,7 @@ function Accounts({ exit }: { exit: () => void }) {
 export function Preview() {
   const [inside, setInside] = useState(false)
   return (
-    <ConfigProvider
-      locale={zhCN}
-      button={{ autoInsertSpace: false }}
-      theme={{
-        token: {
-          colorPrimary: '#6554e8',
-          borderRadius: 9,
-          controlHeight: 38,
-          fontFamily: 'inherit',
-          colorText: '#222536',
-          colorBorder: '#dfe1e9',
-        },
-        components: {
-          Button: { primaryShadow: 'none' },
-          Segmented: { itemSelectedColor: '#614dde' },
-        },
-      }}
-    >
+    <ConfigProvider locale={zhCN} button={{ autoInsertSpace: false }} theme={terminalTheme}>
       {inside ? (
         <Accounts exit={() => setInside(false)} />
       ) : (

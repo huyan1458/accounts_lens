@@ -1,6 +1,7 @@
 import { Button, Form, Input } from 'antd'
 import { useMutation } from '@tanstack/react-query'
 import { Brand, Icon } from '@/components/Brand'
+import { Prompt, TerminalArt } from '@/components/Terminal'
 import { QueryError } from '@/components/QueryError'
 import { login, type User } from '@/lib/api/auth'
 
@@ -16,19 +17,16 @@ export function Login({ enter }: { enter: (user: User) => void }) {
     <main className="login">
       <Brand />
       <section className="art">
-        <div className="stack" aria-hidden>
-          <i />
-          <i />
-          <i>
-            <Icon name="lock-keyhole" />
-          </i>
-        </div>
+        <TerminalArt />
         <h2>所有账号，一处管理</h2>
         <p>集中整理不同平台的账号、密码与双重验证。</p>
       </section>
       <section className="form">
         <div>
-          <h1>欢迎回来</h1>
+          <h1>
+            <Prompt />
+            欢迎回来
+          </h1>
           <p>登录你的 Accounts Lens</p>
 
           <Form
@@ -64,6 +62,7 @@ export function Login({ enter }: { enter: (user: User) => void }) {
               />
             </Form.Item>
             <Button block type="primary" htmlType="submit" loading={submit.isPending}>
+              <Prompt />
               登录
             </Button>
           </Form>

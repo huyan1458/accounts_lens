@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import App from '@/App'
 import { mockLayout } from '@/features/browser-test'
+import { routes } from '@/router'
 
 const user = { id: 'owner', displayName: '测试用户', email: 'user@example.test' }
 const item = {
@@ -24,6 +25,15 @@ const list = (items: unknown[], hasNextPage = false) => ok({ items, hasNextPage 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const fill = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const category = (name: RegExp) =>
+  within(screen.getByRole('navigation', { name: '账号分类' })).getByRole('link', { name })
+
+function renderApp(path = '/') {
+  const router = createMemoryRouter(routes, { initialEntries: [path] })
+  render(<RouterProvider router={router} />)
+  return router
+}
+
 beforeEach(mockLayout)
 afterEach(() => {
   cleanup()
@@ -38,16 +48,59 @@ it('restores identity and filters custom platforms across API pages in both view
       return list([{ ...item, id: 'two', provider: 'my-cloud', displayName: '工作云' }])
     throw Error('Unexpected request')
   })
-  render(<App />)
+  const router = renderApp()
   await screen.findByText('工作云', {}, { timeout: 4000 })
-  fireEvent.click(within(screen.getByRole('navigation')).getByText('my-cloud'))
+  fireEvent.click(category(/my-cloud/))
+  expect(router.state.location.pathname).toBe('/accounts/platform/my-cloud')
+  expect(category(/my-cloud/).getAttribute('aria-current')).toBe('page')
   fill('搜索账号', '工作')
   fireEvent.click(screen.getByRole('radio', { name: '表格' }))
   expect(within(screen.getByRole('table')).getByText('工作云')).toBeTruthy()
   expect(screen.queryByText('工作邮箱')).toBeNull()
   fill('搜索账号', 'missing')
   click('查看全部账号')
+  expect(router.state.location.pathname).toBe('/')
   expect(screen.getByText('工作邮箱')).toBeTruthy()
+})
+
+it('opens a platform deep link after login and restores categories through history', async () => {
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/me')) return denied()
+    if (path.endsWith('/login')) return ok(user)
+    return list([
+      { ...item, isStarred: true },
+      { ...item, id: 'two', provider: 'my-cloud', displayName: '工作云' },
+    ])
+  })
+  const router = renderApp('/accounts/platform/my-cloud')
+  await screen.findByRole('heading', { name: '欢迎回来' })
+  expect(screen.queryByRole('navigation')).toBeNull()
+  fill('邮箱', user.email)
+  fill('密码', 'test')
+  click('登录')
+
+  await screen.findByText('工作云')
+  expect(screen.queryByText('工作邮箱')).toBeNull()
+  expect(category(/my-cloud/).getAttribute('aria-current')).toBe('page')
+  fireEvent.click(screen.getByRole('radio', { name: '表格' }))
+  fill('搜索账号', '工作云')
+
+  fireEvent.click(category(/星标账号/))
+  expect(router.state.location.pathname).toBe('/accounts/starred')
+  expect(category(/星标账号/).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByRole('heading', { name: '星标账号' })).toBeTruthy()
+  expect(within(screen.getByRole('table')).getByText('工作邮箱')).toBeTruthy()
+  expect(screen.queryByText('工作云')).toBeNull()
+
+  await act(() => router.navigate(-1))
+  expect(category(/my-cloud/).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByRole('heading', { name: 'my-cloud' })).toBeTruthy()
+  expect(within(screen.getByRole('table')).getByText('工作云')).toBeTruthy()
+  expect(screen.queryByText('工作邮箱')).toBeNull()
+
+  await act(() => router.navigate(1))
+  expect(category(/星标账号/).getAttribute('aria-current')).toBe('page')
+  expect(within(screen.getByRole('table')).getByText('工作邮箱')).toBeTruthy()
 })
 
 it('returns to login on each expired session and allows signing in again', async () => {
@@ -58,7 +111,7 @@ it('returns to login on each expired session and allows signing in again', async
     attempts++
     return denied()
   })
-  render(<App />)
+  renderApp()
   for (let i = 1; i <= 2; i++) {
     await screen.findByText('欢迎回来')
     fill('邮箱', user.email)
@@ -87,7 +140,7 @@ it('reuses the creation key after a failed save, reloads the list and signs out'
     }
     return list(keys.length === 2 ? [item] : [])
   })
-  render(<App />)
+  renderApp()
   await screen.findByText('还没有账号')
   click('添加账号')
   fill('账号类型', 'google')
@@ -124,7 +177,7 @@ it('imports only owned legacy stars, retries failed imports and persists unstar 
     }
     return list([{ ...item, isStarred: starred, revision: starred ? 2 : 1 }])
   })
-  render(<App />)
+  renderApp()
   await screen.findByText('旧星标未全部同步')
   expect(localStorage.getItem(key)).toContain('one')
   click('重试')
@@ -156,7 +209,7 @@ it('confirms credential removal, omits unchanged values and never retries a stal
     if (path.endsWith('/one')) return ok(account)
     return list([account])
   })
-  render(<App />)
+  renderApp()
   fireEvent.click(await screen.findByText(item.displayName))
   fireEvent.click(await screen.findByRole('button', { name: '编辑账号' }))
   fill('显示名称', '修改名称')
@@ -211,7 +264,7 @@ it('protects the current removal marker, unlocks one old version and confirms pu
     if (path.endsWith('/one')) return ok({ ...item, createdAt: item.updatedAt })
     return list([item])
   })
-  render(<App />)
+  renderApp()
   fireEvent.click(await screen.findByText(item.displayName))
   await screen.findByText('密码 · 第 2 版')
   expect(screen.queryByText('查看明文')).toBeNull()

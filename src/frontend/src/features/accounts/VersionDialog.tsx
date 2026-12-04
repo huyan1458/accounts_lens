@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Button, Form, Input, Modal, Spin } from 'antd'
 import { useMutation } from '@tanstack/react-query'
 import { QueryError } from '@/components/QueryError'
+import { Divider, Prompt } from '@/components/Terminal'
 import { AppError } from '@/lib/api/app-error'
 import { ErrorCode } from '@/generated/error-codes.generated'
 import { purge, reveal, unlock, type Credential, type Version } from '@/lib/api/accounts'
@@ -111,18 +112,21 @@ export function VersionDialog({
             <Input.Password autoComplete="current-password" autoFocus />
           </Form.Item>
           <Button type="primary" danger={deleting} loading={request.isPending} htmlType="submit">
+            <Prompt />
             {deleting ? '验证并清除' : '验证并查看'}
           </Button>
         </Form>
       ) : deleting ? (
         <Button danger type="primary" loading={request.isPending} onClick={() => request.mutate()}>
+          <Prompt />
           确认清除
         </Button>
       ) : value ? (
         <div>
+          <Divider>明文</Divider>
           <pre className="credential-value">{value.totp?.secret ?? value.value}</pre>
           {value.totp && (
-            <p>
+            <p className="params">
               {value.totp.algorithm.toUpperCase()} · {value.totp.digits} 位 ·{' '}
               {value.totp.periodSeconds} 秒
             </p>

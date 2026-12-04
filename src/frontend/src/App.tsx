@@ -1,17 +1,15 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Skeleton } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Outlet } from 'react-router'
 import { AppProviders } from '@/providers/AppProviders'
 import { QueryError } from '@/components/QueryError'
 import { resetSessionExpiration } from '@/lib/query/client'
 import { restore, logout, type User } from '@/lib/api/auth'
 import { Login } from '@/features/auth/Login'
+import type { AccountsSession } from '@/features/accounts/Accounts'
 
 import '@/App.css'
-
-const Accounts = lazy(async () => ({
-  default: (await import('@/features/accounts/Accounts')).Accounts,
-}))
 
 function Session({
   user,
@@ -72,7 +70,12 @@ function Session({
         </main>
       }
     >
-      <Accounts key={user.id} user={user} exit={() => leave.mutate()} leaving={leave.isPending} />
+      <Outlet
+        key={user.id}
+        context={
+          { user, exit: () => leave.mutate(), leaving: leave.isPending } satisfies AccountsSession
+        }
+      />
     </Suspense>
   )
 }

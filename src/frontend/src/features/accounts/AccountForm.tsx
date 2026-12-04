@@ -15,6 +15,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { TotpAlgorithm } from '@/generated/enums.generated'
 import { QueryError } from '@/components/QueryError'
+import { Prompt } from '@/components/Terminal'
 import { AppError } from '@/lib/api/app-error'
 import { ErrorCode } from '@/generated/error-codes.generated'
 import {
@@ -295,6 +296,7 @@ export function AccountForm({
             </>
           )}
           <Button type="primary" htmlType="submit" loading={submit.isPending}>
+            <Prompt />
             保存账号
           </Button>
         </Form>

@@ -5,6 +5,7 @@ import { App as AntdApp, ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { createQueryClient } from '@/lib/query/client'
 import type { QueryErrorHandlers } from '@/lib/query/client'
+import { terminalTheme } from '@/theme'
 
 interface AppProvidersProps {
   children: ReactNode
@@ -36,24 +37,7 @@ function QueryProvider({ children, onSessionExpired }: AppProvidersProps) {
 
 export function AppProviders({ children, onSessionExpired }: AppProvidersProps) {
   return (
-    <ConfigProvider
-      locale={zhCN}
-      button={{ autoInsertSpace: false }}
-      theme={{
-        token: {
-          colorPrimary: '#6554e8',
-          borderRadius: 9,
-          controlHeight: 38,
-          fontFamily: 'inherit',
-          colorText: '#222536',
-          colorBorder: '#dfe1e9',
-        },
-        components: {
-          Button: { primaryShadow: 'none' },
-          Segmented: { itemSelectedColor: '#614dde' },
-        },
-      }}
-    >
+    <ConfigProvider locale={zhCN} button={{ autoInsertSpace: false }} theme={terminalTheme}>
       <AntdApp component={false}>
         <QueryProvider onSessionExpired={onSessionExpired}>{children}</QueryProvider>
       </AntdApp>
