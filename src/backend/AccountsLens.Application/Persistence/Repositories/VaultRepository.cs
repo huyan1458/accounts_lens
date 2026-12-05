@@ -42,7 +42,7 @@ internal sealed class VaultRepository(AccountsLensDbContext database)
         OwnedAccount(ownerId, accountId).AnyAsync(cancellationToken);
 
     public async Task<PagedResult<VaultHistoryEntry>?> FindHistoryAsync(Guid ownerId, Guid accountId, int page,
-        int pageSize, bool currentOnly, CancellationToken cancellationToken)
+        int pageSize, bool currentOnly, CredentialKind? kind, CancellationToken cancellationToken)
     {
         var history = Versions.AsNoTracking().Where(version => version.AccountId == accountId)
             .Select(version => new
@@ -51,6 +51,11 @@ internal sealed class VaultRepository(AccountsLensDbContext database)
                 IsCurrent = !Versions.Any(newer => newer.AccountId == version.AccountId &&
                     newer.Kind == version.Kind && newer.Revision > version.Revision)
             });
+        if (kind.HasValue)
+        {
+            history = history.Where(item => item.Version.Kind == kind.Value);
+        }
+
         if (currentOnly)
         {
             history = history.Where(item => item.IsCurrent);

@@ -20,7 +20,7 @@ import { TotpCode } from '@/features/accounts/TotpCode'
 import { kindLabel } from '@/features/accounts/versions'
 
 export type CredentialAction =
-  | { type: 'show' | 'public' | 'purge'; version: Version }
+  | { type: 'show' | 'public' | 'purge' | 'copy'; version: Version }
   | { type: 'code' }
 
 export function CredentialDialog({
@@ -28,11 +28,13 @@ export function CredentialDialog({
   action,
   close,
   purged,
+  copied,
 }: {
   id: string
   action: CredentialAction
   close: () => void
   purged?: () => void
+  copied?: (versionId: string) => void
 }) {
   const passkeys = usePasskeysEnabled()
   const { message } = App.useApp()
@@ -45,6 +47,12 @@ export function CredentialDialog({
         ? '公钥'
         : '私钥'
       : undefined
+  const [showProgress, setShowProgress] = useState(false)
+  useEffect(() => {
+    if (type !== 'copy') return
+    const timer = window.setTimeout(() => setShowProgress(true), 350)
+    return () => window.clearTimeout(timer)
+  }, [type])
   const [locked, setLocked] = useState(false)
   const [value, setValue] = useState<Credential | null>(null)
   const [code, setCode] = useState<{
@@ -96,7 +104,23 @@ export function CredentialDialog({
         } else {
           const read = type === 'public' ? getSshPublicKey : reveal
           const result = await read(id, action.version.id, signal)
-          if (!signal.aborted && !document.hidden) setValue(result)
+          if (signal.aborted || document.hidden) return
+          if (type === 'copy') {
+            if (typeof result.value !== 'string' || result.kind !== action.version.kind)
+              throw new AppError('protocol', '凭据响应格式异常，请重试')
+            try {
+              await navigator.clipboard.writeText(result.value)
+            } catch {
+              if (signal.aborted) return
+              void message.error('无法写入剪贴板，请点击查看后手动复制')
+              close()
+              return
+            }
+            if (!signal.aborted && !document.hidden) {
+              copied?.(action.version.id)
+              close()
+            }
+          } else setValue(result)
         }
       } catch (error) {
         if (signal.aborted) return
@@ -139,13 +163,14 @@ export function CredentialDialog({
     const timer = window.setTimeout(() => dismiss(), 30000)
     return () => window.clearTimeout(timer)
   }, [value])
+  if (type === 'copy' && !showProgress && !locked && !request.isError) return null
   return (
     <Modal
       open
       title={
         type === 'code'
           ? '动态验证码'
-          : (deleting ? '清除' : '查看') +
+          : (deleting ? '清除' : type === 'copy' ? '复制' : '查看') +
             (sshLabel ?? kindLabel[action.version.kind]) +
             ' · 第 ' +
             action.version.revision +
@@ -153,7 +178,10 @@ export function CredentialDialog({
       }
       width={generating ? 380 : undefined}
       footer={null}
-      onCancel={close}
+      onCancel={() => {
+        active.current?.abort()
+        close()
+      }}
     >
       {request.error && <QueryError error={request.error} />}
       {deleting && <p>仅清除此旧版本，当前凭据不受影响。清除后无法从账号历史恢复。</p>}
@@ -181,7 +209,13 @@ export function CredentialDialog({
           </Form.Item>
           <Button type="primary" danger={deleting} loading={request.isPending} htmlType="submit">
             <Prompt />
-            {deleting ? '验证并清除' : generating ? '验证并生成' : '验证并查看'}
+            {deleting
+              ? '验证并清除'
+              : generating
+                ? '验证并生成'
+                : type === 'copy'
+                  ? '验证并复制'
+                  : '验证并查看'}
           </Button>
         </Form>
       ) : deleting ? (
@@ -203,18 +237,18 @@ export function CredentialDialog({
           )}
           <p>30 秒后自动隐藏。切换到其他标签页也会隐藏。</p>
           <Space>
-            {sshLabel && value.value && (
+            {value.value && (
               <Button
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(value.value!)
-                    void message.success('已复制' + sshLabel)
+                    void message.success('已复制' + (sshLabel ?? kindLabel[value.kind]))
                   } catch {
                     void message.error('复制失败，请选中文本手动复制')
                   }
                 }}
               >
-                复制{sshLabel}
+                复制{sshLabel ?? kindLabel[value.kind]}
               </Button>
             )}
             <Button onClick={close}>立即隐藏</Button>

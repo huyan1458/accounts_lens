@@ -1,11 +1,10 @@
 import { ProfileDialog } from '@/features/auth/ProfileDialog'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert,
   App,
   Button,
   Drawer,
-  Dropdown,
   Empty,
   Input,
   Pagination,
@@ -26,14 +25,14 @@ import {
   useOutletContext,
   useParams,
 } from 'react-router'
-import { iconUrl } from '@/components/icon-url'
+import { Logo, AccountActions } from './AccountControls'
 import { Brand, Icon } from '@/components/Brand'
 import { Cursor, Divider, Prompt } from '@/components/Terminal'
 import { QueryError } from '@/components/QueryError'
 import type { User } from '@/lib/api/auth'
 import { listAccounts, type Account } from '@/lib/api/accounts'
-import { logos, platformName, presets } from '@/features/accounts/platforms'
-import { AccountForm } from '@/features/accounts/AccountForm'
+import { platformName, presets } from '@/features/accounts/platforms'
+import { AccountDrawer } from '@/features/accounts/AccountDrawer'
 import { useStars } from '@/features/accounts/useStars'
 import { AccountDetail } from '@/features/accounts/AccountDetail'
 import { DeleteAccountDialog } from '@/features/accounts/DeleteAccountDialog'
@@ -41,70 +40,11 @@ import { CredentialDialog } from '@/features/accounts/CredentialDialog'
 import { accountPaths } from '@/features/accounts/paths'
 import { VaultAccountKind } from '@/generated/enums.generated'
 
-function Logo({ platform }: { platform?: string }) {
-  if (platform === undefined)
-    return (
-      <span className="logo fallback" aria-hidden>
-        <Icon name="lock-keyhole" />
-      </span>
-    )
-  const logo = logos.get(platform)
-  return logo ? (
-    <span className={'logo ' + platformName(platform)}>
-      <img src={iconUrl(logo)} alt="" />
-    </span>
-  ) : (
-    <span className="logo fallback" aria-hidden>
-      {platform[0]?.toUpperCase()}
-    </span>
-  )
-}
 function Status({ on }: { on: boolean }) {
   return (
     <span className={'status ' + (on ? 'on' : '')}>
       <Icon name={on ? 'shield-check' : 'shield-off'} />
       {on ? '已启用双重验证' : '未启用双重验证'}
-    </span>
-  )
-}
-
-function AccountActions({ name, items }: { name: string; items: MenuProps['items'] }) {
-  const [open, setOpen] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
-  function closeAndFocus() {
-    setOpen(false)
-    trigger.current?.focus({ preventScroll: true })
-  }
-  return (
-    <span
-      onKeyDownCapture={(event) => {
-        if (open && (event.key === 'Escape' || event.key === 'Tab')) {
-          event.stopPropagation()
-          closeAndFocus()
-        }
-      }}
-    >
-      <Dropdown
-        autoFocus
-        classNames={{ root: 'account-actions-menu' }}
-        open={open}
-        onOpenChange={(next, { source }) => {
-          if (source === 'menu') closeAndFocus()
-          else setOpen(next)
-        }}
-        placement="bottomRight"
-        trigger={['click']}
-        menu={{ items }}
-      >
-        <Button
-          ref={trigger}
-          type="text"
-          aria-label={name + ' 更多操作'}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          icon={<Icon name="ellipsis" />}
-        />
-      </Dropdown>
     </span>
   )
 }
@@ -159,6 +99,13 @@ export function Accounts() {
   const [detail, setDetail] = useState<string | null>(null)
   const [codeAccount, setCodeAccount] = useState<string | null>(null)
   const [adding, setAdding] = useState<'open' | 'closing' | null>(null)
+  function updated(id: string) {
+    setEditing(null)
+    setDetail(null)
+    void message.success('账号已更新')
+    void client.invalidateQueries({ queryKey: ['account', id] })
+    void client.invalidateQueries({ queryKey: listKey })
+  }
   function resetFilters() {
     setPage(1)
     setQuery('')
@@ -521,24 +468,20 @@ export function Accounts() {
         <AccountDetail
           id={detail}
           historyOpen={historyOpen}
-          edit={(a) => {
-            setDetail(null)
-            setEditing(a)
-          }}
+          star={star}
+          starPending={toggle.isPending}
+          key={detail}
+          providers={providers}
+          saved={() => updated(detail)}
           close={() => setDetail(null)}
         />
       )}
       {editing && (
-        <AccountForm
+        <AccountDrawer
           providers={providers}
           account={editing}
           close={() => setEditing(null)}
-          saved={() => {
-            setEditing(null)
-            void message.success('账号已更新')
-            void client.invalidateQueries({ queryKey: ['account', editing.id] })
-            void client.invalidateQueries({ queryKey: listKey })
-          }}
+          saved={() => updated(editing.id)}
         />
       )}
       {deleting && (
@@ -564,7 +507,7 @@ export function Accounts() {
         />
       )}
       {adding && (
-        <AccountForm
+        <AccountDrawer
           open={adding === 'open'}
           providers={providers}
           initialKind={isSsh ? VaultAccountKind.SshKey : undefined}

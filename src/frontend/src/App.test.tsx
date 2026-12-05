@@ -434,7 +434,8 @@ it('clears an account note through a metadata-only edit and refreshes its detail
   fireEvent.click(await screen.findByRole('button', { name: '编辑账号' }))
   expect((screen.getByLabelText('备注（选填）') as HTMLTextAreaElement).value).toBe(account.note)
   fill('备注（选填）', '')
-  click('保存账号')
+  expect(screen.getByText('待保存 1 项')).toBeTruthy()
+  click('保存修改')
   await screen.findByText('账号已更新')
   expect(writes).toEqual([{ expectedRevision: account.revision, note: '' }])
   expect(screen.queryByText('确认修改凭据？')).toBeNull()
@@ -468,8 +469,8 @@ it('confirms credential removal, omits unchanged values and never retries a stal
   fireEvent.click(await screen.findByText(item.displayName))
   fireEvent.click(await screen.findByRole('button', { name: '编辑账号' }))
   fill('显示名称', '修改名称')
-  fireEvent.click(screen.getByText('移除'))
-  click('保存账号')
+  click('移除密码')
+  click('保存修改')
   await screen.findByText('确认修改凭据？')
   expect(writes).toEqual([])
   click('确认修改')
@@ -521,11 +522,11 @@ it('protects the current removal marker, unlocks one old version and confirms pu
   })
   renderApp()
   fireEvent.click(await screen.findByText(item.displayName))
-  await screen.findByText('密码 · 第 2 版')
+  await screen.findByText(/v2 · .*已移除/)
   expect(screen.queryByText('查看明文')).toBeNull()
   expect(screen.queryByText('清除')).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: '历史版本' }))
-  await screen.findByText('密码 · 第 1 版')
+  await screen.findByText('v1')
   expect(reads).toBe(0)
   click('查看密码 · 第 1 版')
   await screen.findByLabelText('本站登录密码')
@@ -535,10 +536,11 @@ it('protects the current removal marker, unlocks one old version and confirms pu
   expect(reads).toBe(2)
   click('立即隐藏')
   expect(screen.queryByText('fixture-only')).toBeNull()
-  click('清除密码 · 第 1 版')
+  click('密码 · 第 1 版 更多操作')
+  fireEvent.click(await screen.findByRole('menuitem', { name: '清除此版本' }))
   expect(deleted).toBe(false)
   click('确认清除')
-  await waitFor(() => expect(screen.queryByText('密码 · 第 1 版')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('v1')).toBeNull())
   expect(deleted).toBe(true)
 })
 
@@ -869,4 +871,286 @@ it('accepts a grouped setup key after a failed image paste and submits standard 
       }),
     ]),
   )
+})
+
+async function editFixture(overrides: object = {}) {
+  const account = { ...item, revision: 3, hasPassword: true, hasTotp: true, ...overrides }
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (init.method === 'PATCH') {
+      writes.push(JSON.parse(String(init.body)))
+      return ok({ id: account.id, revision: 4 })
+    }
+    if (path.includes('/history')) return ok({ items: [], totalCount: 0, pageSize: 8 })
+    if (path.endsWith('/one')) return ok(account)
+    return list([account])
+  })
+  renderApp()
+  fireEvent.click(await screen.findByText(item.displayName))
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'kind' in account ? '编辑 SSH 密钥' : '编辑账号' }),
+  )
+  return writes
+}
+
+it('undo clears credential inputs and closing a dirty drawer requires an explicit discard', async () => {
+  const writes = await editFixture()
+  const save = screen.getByRole('button', { name: '保存修改' }) as HTMLButtonElement
+  expect(save.disabled).toBe(true)
+  click('替换密码')
+  fill('新密码', 'discarded-example')
+  click('移除双重验证')
+  expect(screen.getByText('待保存 2 项')).toBeTruthy()
+  click('撤销密码修改')
+  click('撤销双重验证修改')
+  expect(save.disabled).toBe(true)
+  click('替换密码')
+  expect((screen.getByLabelText('新密码') as HTMLInputElement).value).toBe('')
+  fill('新密码', 'new-example')
+  click('取消')
+  click('继续编辑')
+  expect((screen.getByLabelText('新密码') as HTMLInputElement).value).toBe('new-example')
+  click('取消')
+  click('放弃修改')
+  await waitFor(() => expect(screen.queryByLabelText('新密码')).toBeNull())
+  expect(writes).toEqual([])
+})
+
+it('keeps an empty login and confirms only the requested credential changes', async () => {
+  const writes = await editFixture({ hasPassword: false, hasTotp: false })
+  click('修改登录名')
+  click('设置密码')
+  fill('新密码', ' example ')
+  click('保存修改')
+  await screen.findByText('确认修改凭据？')
+  const confirmation = screen.getByRole('list', { name: '本次修改' })
+  expect(within(confirmation).getByRole('listitem').textContent).toBe('设置密码')
+  click('确认修改')
+  await screen.findByText('账号已更新')
+  expect(writes).toEqual([{ expectedRevision: 3, password: { value: ' example ' } }])
+})
+
+it('shows the SSH fingerprint and confirms a paired key replacement', async () => {
+  const writes = await editFixture({
+    kind: 'sshKey',
+    provider: undefined,
+    sshFingerprint: 'SHA256:example',
+    hasTotp: false,
+  })
+  expect(
+    within(screen.getByRole('region', { name: 'SSH 公私钥' })).getByText('SHA256:example'),
+  ).toBeTruthy()
+  click('替换 SSH 公私钥')
+  fill('SSH 公钥', 'public-example')
+  fill('SSH 私钥', 'private-example')
+  click('保存修改')
+  await screen.findByText('确认修改凭据？')
+  expect(writes).toEqual([])
+  click('确认修改')
+  await screen.findByText('账号已更新')
+  expect(writes).toEqual([
+    { expectedRevision: 3, sshKey: { publicKey: 'public-example', privateKey: 'private-example' } },
+  ])
+})
+
+it('opens history directly and returns to the same page after discarding an edit', async () => {
+  const account = { ...item, revision: 10, note: '仅详情显示的备注', createdAt: item.updatedAt }
+  const requests: string[] = []
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.includes('/history')) {
+      requests.push(path)
+      const revision = path.includes('page=2') ? 1 : 9
+      return ok({
+        items: [
+          {
+            id: String(revision),
+            kind: 'password',
+            change: 'added',
+            revision,
+            isCurrent: false,
+            changedAt: item.updatedAt,
+          },
+        ],
+        totalCount: 9,
+        pageSize: 8,
+      })
+    }
+    if (path.endsWith('/one')) return ok(account)
+    return list([account])
+  })
+  renderApp()
+  await screen.findByText(item.displayName)
+  fireEvent.click(screen.getByRole('radio', { name: '表格' }))
+  click('工作邮箱 更多操作')
+  fireEvent.click(await screen.findByRole('menuitem', { name: '历史版本' }))
+  await screen.findByText('v9')
+  expect(requests[0]).toContain('currentOnly=false')
+  expect(screen.queryByText(account.note)).toBeNull()
+  const drawer = screen.getByRole('dialog')
+  fireEvent.click(within(drawer).getByRole('radio', { name: '密码' }))
+  await waitFor(() => expect(requests.at(-1)).toContain('kind=password'))
+  fireEvent.click(await within(drawer).findByTitle('2'))
+  await screen.findByText('v1')
+  click('编辑账号')
+  expect(screen.getByRole('dialog')).toBe(drawer)
+  expect(screen.getByLabelText<HTMLInputElement>('显示名称').value).toBe(item.displayName)
+  fill('显示名称', '放弃此修改')
+  click('设置密码')
+  fill('新密码', 'discard-me')
+  click('取消')
+  click('放弃修改')
+  await screen.findByText('v1')
+  expect(screen.getByRole('tab', { name: '历史版本' }).getAttribute('aria-selected')).toBe('true')
+  click('编辑账号')
+  expect(screen.getByLabelText<HTMLInputElement>('显示名称').value).toBe(item.displayName)
+  click('设置密码')
+  expect(screen.getByLabelText<HTMLInputElement>('新密码').value).toBe('')
+  click('撤销密码修改')
+  click('取消')
+  fireEvent.click(screen.getByRole('tab', { name: '账号详情' }))
+  await screen.findByText(account.note)
+  fireEvent.click(screen.getByRole('tab', { name: '历史版本' }))
+  await screen.findByText('v1')
+  expect(requests.at(-1)).toContain('page=2')
+  expect(requests.at(-1)).toContain('kind=password')
+})
+
+it('unlocks and copies the current password without rendering it, including clipboard failure', async () => {
+  const account = { ...item, hasPassword: true, createdAt: item.updatedAt }
+  const version = {
+    id: 'current',
+    revision: 2,
+    kind: 'password',
+    change: 'added',
+    isCurrent: true,
+    changedAt: item.updatedAt,
+  }
+  const copy = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
+  vi.stubGlobal(
+    'navigator',
+    Object.assign(Object.create(navigator), { clipboard: { writeText: copy } }),
+  )
+  let unlocked = false
+  const secret = 'copy-only-example'
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/one')) return ok(account)
+    if (path.includes('/history')) return ok({ items: [version], totalCount: 1, pageSize: 8 })
+    if (path.endsWith('/unlock')) {
+      unlocked = true
+      return ok({})
+    }
+    if (path.endsWith('/current/reveal'))
+      return unlocked
+        ? ok({ kind: 'password', value: secret })
+        : Response.json(
+            { succeed: false, code: 'VAULT_LOCKED', message: '请验证' },
+            { status: 403 },
+          )
+    return list([account])
+  })
+  renderApp()
+  fireEvent.click(await screen.findByText(item.displayName))
+  fireEvent.click(await screen.findByRole('button', { name: '复制密码' }))
+  await screen.findByLabelText('本站登录密码')
+  expect(copy).not.toHaveBeenCalled()
+  fill('本站登录密码', 'example')
+  click('验证并复制')
+  const again = await screen.findByRole('button', { name: '已复制密码' })
+  expect(copy).toHaveBeenCalledWith(secret)
+  expect(screen.queryByText(secret)).toBeNull()
+  fireEvent.click(again)
+  await screen.findByText(/无法写入剪贴板/)
+  expect(screen.queryByText(secret)).toBeNull()
+  expect(copy).toHaveBeenCalledTimes(2)
+})
+
+it('does not copy a late disclosure after the page is hidden', async () => {
+  const copy = vi.fn()
+  vi.stubGlobal(
+    'navigator',
+    Object.assign(Object.create(navigator), { clipboard: { writeText: copy } }),
+  )
+  let resolve!: (response: Response) => void
+  const pending = new Promise<Response>((done) => {
+    resolve = done
+  })
+  let signal: AbortSignal | undefined
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/one')) return ok(item)
+    if (path.includes('/history'))
+      return ok({
+        items: [
+          {
+            id: 'login',
+            revision: 1,
+            kind: 'loginName',
+            change: 'added',
+            isCurrent: true,
+            changedAt: item.updatedAt,
+          },
+        ],
+        totalCount: 1,
+        pageSize: 8,
+      })
+    if (path.endsWith('/login/reveal')) {
+      signal = init.signal ?? undefined
+      return pending
+    }
+    return list([item])
+  })
+  renderApp()
+  fireEvent.click(await screen.findByText(item.displayName))
+  fireEvent.click(await screen.findByRole('button', { name: '复制登录名' }))
+  await waitFor(() => expect(signal).toBeDefined())
+  fireEvent(window, new Event('pagehide'))
+  expect(signal?.aborted).toBe(true)
+  await act(async () => resolve(ok({ kind: 'loginName', value: 'late-example' })))
+  expect(copy).not.toHaveBeenCalled()
+})
+
+it('groups versions by local date, keeps the TOTP seed in the menu and protects current entries', async () => {
+  const account = { ...item, hasTotp: true, createdAt: item.updatedAt }
+  const latest = {
+    id: 'latest',
+    revision: 3,
+    kind: 'totp',
+    change: 'added',
+    isCurrent: true,
+    changedAt: '2026-11-30T10:20:00',
+  }
+  const removed = { ...latest, id: 'removed', revision: 2, change: 'removed', isCurrent: false }
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/me')) return ok(user)
+    if (path.endsWith('/one')) return ok(account)
+    if (path.includes('/history')) {
+      const items = path.includes('kind=password')
+        ? []
+        : path.includes('currentOnly=true')
+          ? [latest]
+          : [latest, removed]
+      return ok({ items, totalCount: items.length, pageSize: 8 })
+    }
+    return list([account])
+  })
+  renderApp()
+  fireEvent.click(await screen.findByText(item.displayName))
+  await screen.findByRole('button', { name: '查看验证码' })
+  expect(screen.queryByRole('button', { name: '查看双重验证 · 第 3 版' })).toBeNull()
+  click('双重验证 更多操作')
+  const menu = await screen.findByRole('menuitem', { name: '查看设置密钥' })
+  fireEvent.keyDown(menu, { key: 'Escape' })
+  fireEvent.click(screen.getByRole('tab', { name: '历史版本' }))
+  await screen.findByText('共 2 条记录')
+  expect(screen.getAllByRole('heading', { name: '2026-11-30' })).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: '双重验证 · 第 3 版 更多操作' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '查看双重验证 · 第 2 版' })).toBeNull()
+  expect(screen.getByText('已移除')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: '密码' }))
+  await screen.findByText('暂无匹配的版本')
+  click('查看全部')
+  await screen.findByText('共 2 条记录')
 })

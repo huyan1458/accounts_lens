@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using AccountsLens.Application.Api;
 using AccountsLens.Application.Auth;
 using AccountsLens.Application.Extensions;
@@ -87,11 +88,24 @@ internal static class VaultEndpoints
     }
 
     private static async Task<IResult> HistoryAsync(Guid id, int? page, int? pageSize, bool? currentOnly,
-        ICurrentUser user,
+        string? kind, ICurrentUser user,
         VaultService service, CancellationToken cancellationToken)
     {
         var (number, size) = Pagination(page, pageSize);
-        return ApiResults.Ok(await service.HistoryAsync(user.UserId!.Value, id, number, size, currentOnly ?? false, cancellationToken));
+        CredentialKind? filter = null;
+        if (kind is not null)
+        {
+            if (!Enum.TryParse<CredentialKind>(kind, true, out var parsed) || !Enum.IsDefined(parsed) ||
+                JsonNamingPolicy.CamelCase.ConvertName(parsed.ToString()) != kind)
+            {
+                throw new ApiException(HttpStatusCode.BadRequest, ErrorCode.InvalidRequest, "凭据类型无效");
+            }
+
+            filter = parsed;
+        }
+
+        return ApiResults.Ok(await service.HistoryAsync(user.UserId!.Value, id, number, size,
+            currentOnly ?? false, filter, cancellationToken));
     }
 
     private static async Task<IResult> UnlockAsync(UnlockVault request, HttpContext context,

@@ -346,6 +346,20 @@ public class VaultFlowTests
         Assert.True(removed.GetProperty("isCurrent").GetBoolean());
         var current = await SendAsync(app, owner, HttpMethod.Get, account + "/history?currentOnly=true",
             HttpStatusCode.OK);
+        var filtered = await SendAsync(app, owner, HttpMethod.Get,
+            account + "/history?kind=password&page=2&pageSize=1", HttpStatusCode.OK);
+        Assert.Equal(2, filtered.GetProperty("totalCount").GetInt32());
+        var older = Assert.Single(filtered.GetProperty("items").EnumerateArray());
+        Assert.True(HasKind(older, "password"));
+        Assert.False(older.GetProperty("isCurrent").GetBoolean());
+        var currentTotp = await SendAsync(app, owner, HttpMethod.Get,
+            account + "/history?kind=totp&currentOnly=true", HttpStatusCode.OK);
+        Assert.Equal("removed", Assert.Single(currentTotp.GetProperty("items").EnumerateArray())
+            .GetProperty("change").GetString());
+        await AssertErrorAsync(app, other, HttpMethod.Get, account + "/history?kind=loginName",
+            HttpStatusCode.NotFound, "VAULT_ACCOUNT_NOT_FOUND");
+        await AssertErrorAsync(app, owner, HttpMethod.Get, account + "/history?kind=1",
+            HttpStatusCode.BadRequest, "INVALID_REQUEST");
         Assert.Equal(3, current.GetProperty("totalCount").GetInt32());
         Assert.All(current.GetProperty("items").EnumerateArray(), item =>
             Assert.True(item.GetProperty("isCurrent").GetBoolean()));

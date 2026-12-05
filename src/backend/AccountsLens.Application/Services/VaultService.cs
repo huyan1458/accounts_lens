@@ -119,8 +119,8 @@ internal sealed class VaultService(VaultRepository repository, AccountsLensDbCon
             ?? throw VaultErrors.AccountNotFound();
 
     public async Task<PagedResult<VaultHistoryEntry>> HistoryAsync(Guid ownerId, Guid accountId, int page,
-        int pageSize, bool currentOnly, CancellationToken cancellationToken) =>
-        await repository.FindHistoryAsync(ownerId, accountId, page, pageSize, currentOnly, cancellationToken)
+        int pageSize, bool currentOnly, CredentialKind? kind, CancellationToken cancellationToken) =>
+        await repository.FindHistoryAsync(ownerId, accountId, page, pageSize, currentOnly, kind, cancellationToken)
             ?? throw VaultErrors.AccountNotFound();
 
     public async Task<VaultCredentialValue> RevealAsync(Guid ownerId, Guid accountId, Guid versionId,

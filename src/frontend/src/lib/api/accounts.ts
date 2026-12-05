@@ -101,12 +101,19 @@ export function deleteAccount(id: string, expectedRevision: number, currentPassw
     response: 'void',
   })
 }
-export function history(id: string, page: number, currentOnly: boolean, signal: AbortSignal) {
+export function history(
+  id: string,
+  page: number,
+  currentOnly: boolean,
+  signal: AbortSignal,
+  kind?: CredentialKind,
+) {
   const params = new URLSearchParams({
     page: String(page),
     pageSize: '8',
     currentOnly: String(currentOnly),
   })
+  if (kind) params.set('kind', kind)
   return apiRequest<{ items: Version[]; totalCount: number; pageSize: number }>(
     accountPath(id) + '/history?' + params,
     { signal },

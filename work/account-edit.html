@@ -1,0 +1,76 @@
+<div class="viz-dotted-background" id="al-demo">
+<style>
+#al-demo .sheet{max-width:520px;margin:auto;background:#10151c;color:#d7dee7;font:14px/1.6 system-ui;color-scheme:dark;border:1px solid #34414f}
+#al-demo .bar,#al-demo .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#al-demo .bar{padding:16px 21px;border-bottom:1px solid #232c38}
+#al-demo .foot{border-top:1px solid #232c38;border-bottom:none}
+#al-demo .grow{flex:1;min-width:80px}
+#al-demo .body{padding:10px 22px 20px}
+#al-demo .sub{color:#9aa6b6;font:13px/1.7 monospace}
+#al-demo .green{color:#4ade80}
+#al-demo .red{color:#ff938c}
+#al-demo .title{font:600 18px/1.7 monospace}
+#al-demo .sep{color:#9aa6b6;overflow:hidden;white-space:nowrap;font:13px monospace;margin:16px 0}
+#al-demo label{display:block;margin:10px 0}
+#al-demo input,#al-demo textarea{display:block;box-sizing:border-box;width:100%;background:#0a0d12;border:1px solid #34414f;color:#d7dee7;border-radius:5px;padding:9px 11px;margin:5px 0;font:14px/1.45 system-ui}
+#al-demo button{font:14px system-ui;color:inherit;background:transparent;border:1px solid #34414f;border-radius:5px;padding:8px 12px;cursor:pointer}
+#al-demo button:hover{border-color:#4ade80}
+#al-demo button.main{background:#4ade80;color:#04130a;border-color:#4ade80;font-weight:600}
+#al-demo button:disabled{opacity:.4;cursor:default}
+#al-demo .item{padding:10px 0}
+#al-demo .item+.item{border-top:1px solid #232c38}
+#al-demo dialog{background:#171e27;color:#d7dee7;border:1px solid #34414f;border-radius:8px;width:min(330px,75%);padding:22px}
+#al-demo dialog::backdrop{background:#0009}
+#al-demo .actions{justify-content:flex-end;margin-top:20px}
+#al-demo .danger{color:#ff938c;border-color:transparent}
+@media(pointer:coarse){#al-demo button{min-height:44px}}
+</style>
+<div class="sheet">
+<div class="bar"><div class="grow"><div class="title"><span class="green" aria-hidden="true">$</span> 编辑账号</div><div class="sub">GitHub / 工作账号 · y***@example.com</div></div><button data-act="cancel" aria-label="关闭">×</button></div>
+<div class="body">
+<div class="sep">──── ┤基本信息├ ───────────────────────────────────────────────</div>
+<label>显示名称<input value="工作账号" maxlength="120" required></label>
+<label>所属平台<input value="github" list="al-platform" required></label>
+<datalist id="al-platform"><option>github</option><option>google</option><option>chatgpt</option></datalist>
+<label>备注 <span class="sub">选填</span><textarea rows="2" maxlength="1000">用于公司项目和代码审查</textarea></label>
+<div class="sep">──── ┤登录凭据├ ───────────────────────────────────────────────</div>
+<div id="al-list"></div>
+<div class="sub">演示模式 · 请使用虚构数据</div>
+</div>
+<div class="bar foot"><span class="grow sub" aria-live="polite" id="al-count"></span><button data-act="cancel">取消</button><button class="main" data-act="save" disabled>$ 保存修改</button></div>
+<dialog><div class="title"></div><p></p><div class="sub"></div><div class="row actions"><button data-act="back">继续编辑</button><button class="main" data-act="ok"></button></div></dialog>
+</div></div>
+<script>
+(()=>{
+const root=document.getElementById('al-demo'),q=s=>root.querySelector(s),d=q('dialog'),fields=[...root.querySelectorAll('label input,label textarea')],names=['登录名','密码','双重验证'],m=['','','']
+let action=''
+function row(i){
+ const el=q('#al-list').children[i],v=m[i]
+ el.innerHTML='<div class="row"><div class="grow">'+names[i]+'<div class="'+(v==='移除'?'red':v?'green':'sub')+'">'+(v?'待'+v:['y***@example.com','已设置','已配置 · TOTP'][i])+'</div></div>'+(v?'<button data-act="undo">撤销</button>':'<button data-act="edit">'+(i?'替换':'修改')+'</button>'+(i?'<button class="danger" data-act="remove">移除</button>':''))+'</div>'+(v&&v!=='移除'?'<label>新'+['登录名','密码','验证密钥'][i]+'<input required autocomplete="new-password" type="'+(i?'password':'text')+'" placeholder="仅输入示例值"></label>':'')
+}
+names.forEach((_,i)=>{const el=document.createElement('div');el.className='item';el.dataset.i=i;q('#al-list').append(el);row(i)})
+function changes(){return fields.flatMap((f,i)=>f.value.trim()!==f.defaultValue?[['修改显示名称','修改平台',f.value.trim()?'修改备注':'清空备注'][i]]:[]).concat(m.flatMap((v,i)=>v?[v+names[i]]:[]))}
+function update(){const n=changes().length;q('#al-count').textContent=n?'待保存 '+n+' 项':'暂无修改';q('[data-act=save]').disabled=!n}
+function reset(msg){fields.forEach(f=>f.value=f.defaultValue);m.fill('');names.forEach((_,i)=>row(i));update();q('#al-count').textContent=msg}
+root.oninput=update
+root.onclick=e=>{
+ const b=e.target.closest('button');if(!b)return
+ const a=b.dataset.act,el=b.closest('.item')
+ if(el){const i=+el.dataset.i;m[i]=a==='undo'?'':a==='remove'?'移除':i?'替换':'修改';row(i);update();(el.querySelector('input')||el.querySelector('button')).focus();return}
+ if(a==='back')return d.close()
+ if(a==='ok'){d.close();return reset(action==='save'?'已模拟保存，示例已重置':'已放弃修改')}
+ if(a==='save'){
+ for(const f of root.querySelectorAll('input'))if(!f.reportValidity())return
+ if(!m.some(Boolean))return reset('已模拟保存，示例已重置')
+ }
+ if(!changes().length)return reset('示例已重置')
+ action=a
+ d.querySelector('.title').textContent=a==='save'?'确认修改工作账号？':'放弃未保存的修改？'
+ d.querySelector('p').textContent=changes().join('、')
+ d.querySelector('.sub').textContent=a==='save'?'仅更新本凭据库，旧凭据仍保留在历史版本中。':'放弃后将清空本次输入。'
+ d.querySelector('[data-act=ok]').textContent=a==='save'?'确认保存':'放弃修改'
+ d.showModal()
+}
+update()
+})()
+</script>

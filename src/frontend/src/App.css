@@ -656,15 +656,57 @@ article div:last-child {
 .ant-drawer-content {
   background: var(--bg);
 }
-.add-account-drawer {
-  --add-account-drawer-width: 520px;
+.account-drawer {
+  --account-drawer-width: 520px;
 }
-.add-account-drawer .ant-drawer-title {
+.account-drawer .ant-drawer-title {
   font-family: var(--font-mono);
 }
-.add-account-drawer .ant-drawer-footer {
+.account-drawer .ant-drawer-footer {
   padding-block-end: calc(8px + env(safe-area-inset-bottom, 0px));
   text-align: end;
+}
+.account-form-footer,
+.credential-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.account-form-footer {
+  justify-content: flex-end;
+}
+.account-form-footer [role='status'] {
+  margin-right: auto;
+  color: var(--muted);
+}
+.account-identity,
+.credential-status {
+  font: 400 13px/1.6 var(--font-mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.account-identity {
+  margin-top: 4px;
+}
+.credential-row {
+  padding: 12px 0;
+}
+.credential-row + .credential-row {
+  border-top: 1px solid var(--line);
+}
+.credential-info {
+  flex: 1;
+  min-width: 80px;
+}
+.credential-status.replace {
+  color: var(--accent);
+}
+.credential-status.remove {
+  color: var(--error);
+}
+.credential-row .ant-form-item {
+  margin: 12px 0 0;
 }
 .ant-descriptions-item-label {
   color: var(--dim);
@@ -725,8 +767,109 @@ select:-moz-autofill {
 
 /* ── Detail and version history ─────────────────────────────────────── */
 
-.edit-account {
-  margin: 18px 0 8px;
+.account-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.account-heading > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.account-heading small,
+.version-count,
+.account-times,
+.version code {
+  color: var(--muted);
+  font: 400 13px/1.7 var(--font-mono);
+}
+.account-heading small {
+  display: block;
+}
+.account-heading .logo {
+  width: 34px;
+  height: 34px;
+}
+.account-browse,
+.account-browse .ant-tabs,
+.account-browse .ant-tabs-content,
+.account-browse .ant-tabs-body {
+  height: 100%;
+}
+.account-browse .ant-tabs-body-holder {
+  min-height: 0;
+}
+.account-browse .ant-tabs-nav {
+  margin: 0;
+  padding-inline: 24px;
+}
+.account-scroll {
+  height: 100%;
+  overflow: auto;
+  padding: 16px 24px 24px;
+  box-sizing: border-box;
+}
+.account-scroll > .divider:first-child {
+  margin-top: 0;
+}
+.account-scroll .ant-pagination {
+  margin-top: 16px;
+  justify-content: center;
+}
+.account-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.account-note.collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.credential-display {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.current-credential > div:first-child {
+  flex: 1;
+  min-width: 130px;
+}
+.version-count {
+  margin: 12px 0;
+}
+.version-date {
+  font: 500 14px var(--font-mono);
+  color: var(--muted);
+  margin: 22px 0 0;
+}
+.version code {
+  margin: 0 5px;
+}
+.current-history .version-actions:not(:empty) {
+  padding-right: 38px;
+}
+.version-actions {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .account-scroll {
+    padding-inline: 16px;
+  }
+  .account-browse .ant-tabs-nav {
+    padding-inline: 16px;
+  }
+  .current-history .version-actions:not(:empty) {
+    padding-right: 42px;
+  }
+  .version-actions .ant-btn {
+    min-width: 42px;
+    min-height: 42px;
+  }
 }
 .version {
   display: flex;
@@ -960,8 +1103,8 @@ p.profile-activity-note {
   }
 }
 @media (max-width: 767px) {
-  .add-account-drawer {
-    --add-account-drawer-width: 100%;
+  .account-drawer {
+    --account-drawer-width: 100%;
   }
   .profile-dialog-container {
     height: calc(100dvh - 24px);

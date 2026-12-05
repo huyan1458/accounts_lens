@@ -1,40 +1,57 @@
-import { useState } from 'react'
-import {
-  Alert,
-  App,
-  Button,
-  Descriptions,
-  Empty,
-  Modal,
-  Pagination,
-  Skeleton,
-  Space,
-  Tag,
-  Tabs,
-} from 'antd'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Alert, App, Button, Empty, Pagination, Segmented, Skeleton, Space, Tabs } from 'antd'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { QueryError } from '@/components/QueryError'
-import { Divider } from '@/components/Terminal'
-import { getAccount, history, type Account, type Version } from '@/lib/api/accounts'
-import { platformName } from '@/features/accounts/platforms'
-import { CredentialDialog, type CredentialAction } from '@/features/accounts/CredentialDialog'
-import { kindLabel, changeLabel } from '@/features/accounts/versions'
+import { Prompt } from '@/components/Terminal'
+import { getAccount, history, type Account } from '@/lib/api/accounts'
 import { CredentialKind, VaultAccountKind } from '@/generated/enums.generated'
+import { AccountDrawer } from './AccountDrawer'
+import { Logo } from './AccountControls'
+import { CurrentCredentials, HistoryRows } from './AccountVersions'
+import { platformName } from './platforms'
+import { CredentialDialog, type CredentialAction } from './CredentialDialog'
+import { kindLabel } from './versions'
+
+const filters = [
+  { label: '全部', value: 'all' as const },
+  ...[CredentialKind.LoginName, CredentialKind.Password, CredentialKind.Totp].map((value) => ({
+    label: kindLabel[value],
+    value,
+  })),
+]
+type Filter = (typeof filters)[number]['value']
 
 export function AccountDetail({
   id,
   historyOpen,
-  edit,
+  providers,
+  saved,
   close,
+  star,
+  starPending,
 }: {
   id: string
   historyOpen: boolean
-  edit: (a: Account) => void
+  providers: string[]
+  saved: () => void
   close: () => void
+  star: (account: Account) => ReactNode
+  starPending: boolean
 }) {
+  const [editing, setEditing] = useState<Account | null>(null)
   const [current, setCurrent] = useState(!historyOpen)
   const [page, setPage] = useState(1)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [expanded, setExpanded] = useState(false)
   const [action, setAction] = useState<CredentialAction | null>(null)
+  const [copied, setCopied] = useState<string>()
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  function copiedVersion(version: string) {
+    setCopied(version)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setCopied(undefined), 1500)
+  }
   const client = useQueryClient()
   const { message } = App.useApp()
   const query = useQuery({
@@ -42,169 +59,193 @@ export function AccountDetail({
     queryFn: ({ signal }) => getAccount(id, signal),
     meta: { errorPresentation: 'local' },
   })
+  const a = query.data
+  const ssh = a?.kind === VaultAccountKind.SshKey
+  const kind = current || ssh || filter === 'all' ? undefined : filter
+  const number = current ? 1 : page
   const versions = useQuery({
-    queryKey: ['account', id, 'versions', current, page],
-    queryFn: ({ signal }) => history(id, page, current, signal),
+    queryKey: ['account', id, 'versions', current, number, kind ?? 'all'],
+    queryFn: ({ signal }) => history(id, number, current, signal, kind),
     meta: { errorPresentation: 'local' },
   })
-  const a = query.data
-  const isSsh = a?.kind === VaultAccountKind.SshKey
-  const outdated = versions.data?.items.some((v) => typeof v.isCurrent !== 'boolean')
+  const outdated = versions.data?.items.some(
+    (v) => typeof v.isCurrent !== 'boolean' || (kind && v.kind !== kind),
+  )
   const data = outdated ? undefined : versions.data
+  const positions = useRef({ current: 0, history: 0 })
+  const tab = current ? 'current' : 'history'
+  const panel = useRef<HTMLDivElement | null>(null)
+  const restore = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return
+      panel.current = node
+      const offset = positions.current[tab]
+      node.scrollTop = offset
+      // Segmented and pagination finish measuring after the tab mounts.
+      const frame = requestAnimationFrame(() => {
+        node.scrollTop = offset
+      })
+      return () => {
+        cancelAnimationFrame(frame)
+        panel.current = null
+      }
+    },
+    [tab],
+  )
+  function goTo(next: number) {
+    if (panel.current) panel.current.scrollTop = 0
+    positions.current.history = 0
+    setPage(next)
+  }
   function purged() {
     setAction(null)
-    if (data?.items.length === 1 && page > 1) setPage(page - 1)
+    if (data?.items.length === 1 && page > 1) goTo(page - 1)
     void client.invalidateQueries({ queryKey: ['account', id, 'versions'] })
     void message.success('已清除该历史版本')
   }
-  function row(v: Version) {
-    const label = kindLabel[v.kind] + ' · 第 ' + v.revision + ' 版'
-    const pair = v.kind === CredentialKind.SshKeyPair
-    return (
-      <div className="version" key={v.id}>
-        <div>
-          <strong>{label}</strong> {v.isCurrent && <Tag>当前</Tag>}
-          <small>
-            {changeLabel[v.change]} · {new Date(v.changedAt).toLocaleString('zh-CN')}
-          </small>
-        </div>
-        <div>
-          {pair && (
-            <Button
-              type="link"
-              aria-label={'查看公钥 · 第 ' + v.revision + ' 版'}
-              onClick={() => setAction({ type: 'public', version: v })}
-            >
-              查看公钥
-            </Button>
-          )}
-          {v.change !== 'removed' && (
-            <Button
-              type="link"
-              aria-label={pair ? '查看私钥 · 第 ' + v.revision + ' 版' : '查看' + label}
-              onClick={() => setAction({ type: 'show', version: v })}
-            >
-              {pair ? '查看私钥' : '查看明文'}
-            </Button>
-          )}
-          {!v.isCurrent && (
-            <Button
-              type="link"
-              danger
-              aria-label={'清除' + label}
-              onClick={() => setAction({ type: 'purge', version: v })}
-            >
-              清除
-            </Button>
-          )}
-        </div>
+  const title = ssh ? 'SSH 密钥详情' : '账号详情'
+  const heading = a ? (
+    <div className="account-heading">
+      <Logo platform={a.provider} />
+      <div>
+        {a.displayName}
+        <small>{ssh ? 'SSH 密钥' : platformName(a.provider ?? '')}</small>
       </div>
-    )
-  }
-  return (
-    <Modal
-      open
-      title={isSsh ? 'SSH 密钥详情' : '账号详情'}
-      width={620}
-      footer={null}
-      onCancel={close}
+      {star(a)}
+    </div>
+  ) : (
+    title
+  )
+  const body = (
+    <div
+      className="account-scroll"
+      ref={restore}
+      onScroll={(event) => {
+        positions.current[tab] = event.currentTarget.scrollTop
+      }}
     >
       {query.isError && <QueryError error={query.error} onRetry={() => void query.refetch()} />}
-      {query.isPending && <Skeleton active />}
-      {a && (
-        <>
-          <Descriptions
-            column={1}
-            size="small"
-            items={[
-              { label: '显示名称', children: a.displayName },
-              ...(isSsh
-                ? [
-                    {
-                      label: 'SHA256 指纹',
-                      children: (
-                        <code style={{ overflowWrap: 'anywhere' }}>{a.sshFingerprint}</code>
-                      ),
-                    },
-                  ]
-                : [
-                    { label: '账号类型', children: a.provider && platformName(a.provider) },
-                    { label: '登录名', children: a.maskedLoginName },
-                    { label: '密码', children: a.hasPassword ? '已设置' : '未设置' },
-                    {
-                      label: '双重验证',
-                      children: a.hasTotp ? (
-                        <Space>
-                          已启用
-                          <Button
-                            type="link"
-                            size="small"
-                            onClick={() => setAction({ type: 'code' })}
-                          >
-                            查看验证码
-                          </Button>
-                        </Space>
-                      ) : (
-                        '未启用'
-                      ),
-                    },
-                  ]),
-              {
-                label: '备注',
-                children: (
-                  <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                    {a.note ?? '未填写'}
-                  </span>
-                ),
-              },
-              { label: '创建时间', children: new Date(a.createdAt).toLocaleString('zh-CN') },
-              { label: '更新时间', children: new Date(a.updatedAt).toLocaleString('zh-CN') },
-            ]}
-          />
-          <Button className="edit-account" onClick={() => edit(a)}>
-            {isSsh ? '编辑 SSH 密钥' : '编辑账号'}
-          </Button>
-        </>
+      {!current && a && !ssh && (
+        <Segmented<Filter>
+          block
+          aria-label="凭据类型"
+          options={filters}
+          value={filter}
+          onChange={(value) => {
+            setFilter(value)
+            goTo(1)
+          }}
+        />
       )}
-      <Divider>凭据版本</Divider>
-      <Tabs
-        activeKey={current ? 'current' : 'history'}
-        onChange={(key) => {
-          setCurrent(key === 'current')
-          setPage(1)
-        }}
-        items={[
-          { key: 'current', label: '当前凭据' },
-          { key: 'history', label: '历史版本' },
-        ]}
-      />
       {versions.isError && (
         <QueryError error={versions.error} onRetry={() => void versions.refetch()} />
       )}
       {outdated && <Alert type="warning" title="请更新后端后查看凭据版本。" />}
-      {versions.isPending && <Skeleton active />}
-      {data && (
+      {(query.isPending || versions.isPending) && <Skeleton active />}
+      {current && a && !query.isPending && !versions.isPending && (
+        <CurrentCredentials
+          account={a}
+          items={data?.items ?? []}
+          open={(next) => {
+            if (next.type === 'copy') setCopied(undefined)
+            setAction(next)
+          }}
+          copied={copied}
+          copying={action?.type === 'copy' ? action.version.id : undefined}
+          expanded={expanded}
+          toggleNote={() => setExpanded((v) => !v)}
+        />
+      )}
+      {!current && data && (
         <>
+          <div className="version-count">共 {data.totalCount} 条记录</div>
           {data.items.length ? (
-            data.items.map(row)
+            <HistoryRows items={data.items} open={setAction} />
           ) : (
-            <Empty description="此页没有版本">
-              <Button onClick={() => setPage(1)}>返回第一页</Button>
+            <Empty description={page > 1 ? '此页没有版本' : '暂无匹配的版本'}>
+              {page > 1 ? (
+                <Button onClick={() => goTo(1)}>返回第一页</Button>
+              ) : filter !== 'all' ? (
+                <Button onClick={() => setFilter('all')}>查看全部</Button>
+              ) : null}
             </Empty>
           )}
           <Pagination
+            responsive
             hideOnSinglePage
             showSizeChanger={false}
             current={page}
             pageSize={data.pageSize}
             total={data.totalCount}
-            onChange={setPage}
+            onChange={goTo}
           />
         </>
       )}
+    </div>
+  )
+  const content = (
+    <div className="account-browse">
+      <Tabs
+        activeKey={tab}
+        destroyOnHidden
+        onChange={(key) => {
+          setAction(null)
+          if (panel.current) positions.current[tab] = panel.current.scrollTop
+          setCurrent(key === 'current')
+        }}
+        items={[
+          { key: 'current', label: title, children: current ? body : null },
+          { key: 'history', label: '历史版本', children: current ? null : body },
+        ]}
+      />
       {action && (
-        <CredentialDialog id={id} action={action} close={() => setAction(null)} purged={purged} />
+        <CredentialDialog
+          key={action.type + ('version' in action ? action.version.id : '')}
+          id={id}
+          action={action}
+          close={() => setAction(null)}
+          purged={purged}
+          copied={copiedVersion}
+        />
       )}
-    </Modal>
+    </div>
+  )
+  const footer = (
+    <Space>
+      <Button onClick={close}>关闭</Button>
+      {a && (
+        <Button
+          type="primary"
+          disabled={starPending}
+          onClick={() => {
+            setAction(null)
+            if (panel.current) positions.current[tab] = panel.current.scrollTop
+            setEditing(a)
+          }}
+        >
+          <Prompt />
+          {ssh ? '编辑 SSH 密钥' : '编辑账号'}
+        </Button>
+      )}
+    </Space>
+  )
+  return (
+    <AccountDrawer
+      account={editing ?? a}
+      providers={providers}
+      browse={
+        editing
+          ? undefined
+          : {
+              title: heading,
+              content,
+              footer,
+              close,
+              modalOpen: !!action,
+            }
+      }
+      close={() => setEditing(null)}
+      saved={saved}
+    />
   )
 }
